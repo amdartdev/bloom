@@ -426,6 +426,16 @@ img {
 	color: var(--bloom-text, rgba(255, 255, 255, 0.9));
 }
 
+/* CPU, memory, storage and network widgets open the System panel when it is
+   enabled in Settings. */
+.passive-feature.is-clickable {
+	cursor: pointer;
+}
+
+.passive-feature.is-clickable:hover .label {
+	opacity: 1;
+}
+
 /* Drawn by the notch because native tooltips never show for it (see
    showStatusTooltip in App.tsx). Hangs outside the pill, display-only;
    App.tsx places it below or beside the pill. */

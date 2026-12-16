@@ -10,6 +10,7 @@ pub struct TrayMessages {
 
 fn catalog(locale: &str) -> Value {
     let source = match locale {
+        "it" => include_str!("../../src/i18n/locales/it.json"),
         "ru" => include_str!("../../src/i18n/locales/ru.json"),
         "fr" => include_str!("../../src/i18n/locales/fr.json"),
         "es" => include_str!("../../src/i18n/locales/es.json"),
@@ -79,7 +80,7 @@ mod tests {
     fn native_catalogs_share_the_frontend_messages() {
         let english: Value =
             serde_json::from_str(include_str!("../../src/i18n/locales/en.json")).unwrap();
-        for locale in ["en", "fr", "es", "pt-BR", "pt-PT", "ru", "unknown"] {
+        for locale in ["en", "it", "fr", "es", "pt-BR", "pt-PT", "ru", "unknown"] {
             let translated = catalog(locale);
             for key in [
                 "/dock/options/openSettings",

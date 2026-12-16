@@ -90,15 +90,14 @@ export function agentSessions(entries: readonly QueuedAlert[]): QueuedAlert[] {
 export function unreadSessions(entries: readonly QueuedAlert[]): QueuedAlert[] {
 	return agentSessions(entries.filter((entry) => entry.unread));
 }
-/** A single live, unfinished session stays in the pill, not in a side bubble. */
-export function shouldHoldSoleUnread(
+/** A lone attention state stays in the pill until the agent resumes or exits. */
+export function shouldHoldSoleAttention(
 	entries: readonly QueuedAlert[],
 	active: QueuedAlert | null
 ): boolean {
 	return (
 		entries.filter((entry) => !entry.ended).length === 1 &&
-		!!active &&
-		active.kind !== "working" &&
+		active?.kind === "attention" &&
 		active.unread &&
 		!active.ended
 	);
@@ -208,10 +207,21 @@ export function agentAlertReducer(state: AlertState, action: AlertAction): Alert
 		case "finish": {
 			if (!state.active || state.active.kind === "working") return state;
 			const active = state.active;
+			const liveEntries = state.entries.filter((entry) => !entry.ended);
+			const onlyLive = liveEntries.length === 1 && liveEntries[0] === active;
+			const onlyEntry = state.entries.length === 1 && state.entries[0] === active;
+			// A lone result has nowhere else to live; acknowledge it instead of
+			// leaving a side bubble after the toast. Multiple sessions still queue
+			// their unread results for the bubble.
+			const acknowledge =
+				(active.kind === "ready" || active.kind === "error") &&
+				(onlyLive || onlyEntry);
 			return {
 				active: null,
 				entries: state.entries.map((entry) =>
-					entry === active ? { ...entry, shown: true } : entry
+					entry === active
+						? { ...entry, shown: true, unread: acknowledge ? false : entry.unread }
+						: entry
 				)
 			};
 		}
