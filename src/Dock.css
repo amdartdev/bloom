@@ -165,10 +165,41 @@ body {
 	pointer-events: none;
 }
 
-.preview-item:hover {
+.preview-item:hover,
+.preview-item.drag-hover {
 	background: rgba(255, 255, 255, 0.12);
 	transform: translateY(-4px);
 	border-color: rgba(59, 130, 246, 0.6);
+}
+
+.preview-item.drag-hover::after {
+	content: "";
+	position: absolute;
+	left: 8px;
+	right: 8px;
+	bottom: 2px;
+	height: 2px;
+	border-radius: 2px;
+	background: var(--bloom-accent, #3b82f6);
+	transform-origin: left center;
+	animation: preview-drag-dwell 450ms linear forwards;
+	pointer-events: none;
+}
+
+@keyframes preview-drag-dwell {
+	from {
+		transform: scaleX(0);
+	}
+	to {
+		transform: scaleX(1);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.preview-item.drag-hover::after {
+		animation: none;
+		transform: scaleX(1);
+	}
 }
 
 .preview-item:active {
@@ -269,7 +300,15 @@ body {
 	background: linear-gradient(135deg, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0.05) 100%);
 	color: var(--bloom-text, white);
 	box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-	transition: opacity 0.2s ease;
+	transition:
+		opacity 0.2s ease,
+		box-shadow 0.16s ease;
+}
+
+.dock-icon.drag-hover {
+	box-shadow:
+		0 0 0 2px color-mix(in srgb, var(--bloom-accent, #3b82f6) 80%, transparent),
+		0 6px 18px rgba(0, 0, 0, 0.22);
 }
 
 .dock-icon img {
@@ -291,6 +330,11 @@ body {
 	background: transparent;
 	border-radius: 0;
 	box-shadow: none;
+}
+
+.dock-icon-only .dock-icon.drag-hover {
+	border-radius: 10px;
+	box-shadow: 0 0 0 2px color-mix(in srgb, var(--bloom-accent, #3b82f6) 80%, transparent);
 }
 
 .dock-icon-only .dock-icon img {

@@ -26,6 +26,12 @@ pub static DOCK_RECT: Mutex<Option<IntRect>> = Mutex::new(None);
 pub static DOCK_OVERLAP_RECT: Mutex<Option<IntRect>> = Mutex::new(None);
 pub static NOTCH_RECT: Mutex<Option<IntRect>> = Mutex::new(None);
 pub static DOCK_IS_HOVERED: AtomicBool = AtomicBool::new(false);
+/// True while an external OS drag (OLE `DoDragDrop`) is over the dock window.
+/// Keeps Smart/Peek docks revealed and prevents click-through flicker across previews.
+pub static DOCK_DRAG_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Bounds (CSS px, bridged down to the dock bar) of an open window preview tooltip
+/// while an external drag is active, so dragging up onto a preview stays interactive.
+pub static DOCK_DRAG_PREVIEW_RECT: Mutex<Option<IntRect>> = Mutex::new(None);
 pub static NOTCH_IS_HOVERED: AtomicBool = AtomicBool::new(false);
 /// Frontend-reported whether the notch is actually on screen. While false in
 /// smart/peek mode the notch must stay click-through even over its footprint.
