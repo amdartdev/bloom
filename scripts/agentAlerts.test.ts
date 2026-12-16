@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import {
 	agentAlertReducer as reduce,
 	agentSessions,
-	shouldHoldSoleUnread,
+	shouldHoldSoleAttention,
 	unreadSessions,
 	EMPTY_ALERTS,
 	AGENT_ACTIVITIES,
@@ -104,23 +104,22 @@ test("working stays visible beyond ten minutes and tool updates preserve the tim
 	expect(state.active).toBeNull();
 	expect(state.entries[0].kind).toBe("ready");
 	expect(state.entries[0].shown).toBe(true);
-	expect(state.entries[0].unread).toBe(true);
+	// A lone response is acknowledged after its toast; no side bubble remains.
+	expect(state.entries[0].unread).toBe(false);
 	expect(state.entries[0].started).toBe(1000);
+	expect(reduce(state, { type: "prune", now: 1_503_001 })).toEqual(EMPTY_ALERTS);
 });
 
-test("a finished response stays available until it is focused or expires", () => {
+test("a finished response stays unread when another live session remains", () => {
 	let state = receive(EMPTY_ALERTS, "s1", "working", 1000);
+	state = receive(state, "s2", "working", 1100);
 	state = reduce(state, { type: "present", now: 1001 });
+	expect(state.active?.session).toBe("s1");
 	state = receive(state, "s1", "ready", 2000);
 	state = reduce(state, { type: "finish" });
-	expect(state.entries[0].unread).toBe(true);
-	state = reduce(state, { type: "focus", entry: state.entries[0] });
-	expect(state.active?.session).toBe("s1");
-	expect(state.entries[0].unread).toBe(false);
-	state = reduce(state, { type: "finish" });
 	expect(state.active).toBeNull();
-	expect(state.entries[0].unread).toBe(false);
-	expect(reduce(state, { type: "prune", now: 602_001 })).toEqual(EMPTY_ALERTS);
+	expect(state.entries.find((entry) => entry.session === "s1")?.unread).toBe(true);
+	expect(state.entries.find((entry) => entry.session === "s2")?.kind).toBe("working");
 });
 
 test("attention remains unread after focusing while a ready response clears", () => {
@@ -186,22 +185,20 @@ test("sessions are ordered by urgency and unread sessions can be isolated", () =
 	]);
 });
 
-test("a sole unread session holds the pill until it is focused", () => {
-	let state = receive(EMPTY_ALERTS, "s1", "ready");
-	state = reduce(state, { type: "present", now: 1001 });
-	expect(shouldHoldSoleUnread(state.entries, state.active)).toBe(true);
-	state = reduce(state, { type: "focus", entry: state.entries[0] });
-	expect(shouldHoldSoleUnread(state.entries, state.active)).toBe(false);
-
+test("a lone attention stays in the pill while a lone response does not", () => {
 	let attention = receive(EMPTY_ALERTS, "s1", "attention");
 	attention = reduce(attention, { type: "present", now: 1001 });
-	expect(shouldHoldSoleUnread(attention.entries, attention.active)).toBe(true);
+	expect(shouldHoldSoleAttention(attention.entries, attention.active)).toBe(true);
 	attention = reduce(attention, { type: "focus", entry: attention.entries[0] });
-	expect(shouldHoldSoleUnread(attention.entries, attention.active)).toBe(true);
+	expect(shouldHoldSoleAttention(attention.entries, attention.active)).toBe(true);
 
-	let two = receive(EMPTY_ALERTS, "s1", "ready");
+	let ready = receive(EMPTY_ALERTS, "s1", "ready");
+	ready = reduce(ready, { type: "present", now: 1001 });
+	expect(shouldHoldSoleAttention(ready.entries, ready.active)).toBe(false);
+
+	let two = receive(EMPTY_ALERTS, "s1", "attention");
 	two = receive(two, "s2", "working", 2000);
-	expect(shouldHoldSoleUnread(two.entries, two.active)).toBe(false);
+	expect(shouldHoldSoleAttention(two.entries, two.active)).toBe(false);
 
 	const historical = {
 		...alert("old"),
@@ -212,13 +209,13 @@ test("a sole unread session holds the pill until it is focused", () => {
 		ended: true
 	};
 	const current = {
-		...alert("current"),
+		...alert("current", "attention"),
 		started: 3,
 		received: 4,
 		shown: false,
 		unread: true
 	};
-	expect(shouldHoldSoleUnread([historical, current], current)).toBe(true);
+	expect(shouldHoldSoleAttention([historical, current], current)).toBe(true);
 });
 
 test("focusing a ready session does not move it in the list", () => {

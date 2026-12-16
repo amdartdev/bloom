@@ -49,7 +49,7 @@ silently. Run this checklist for every release, every time.
       `windows-aarch64` entry.
 - [ ] Quit from the tray on the fresh install; confirm the taskbar returns.
 - [ ] If users must be told something (workarounds, known issues), publish
-      `website/public/announcements.json` and pin a GitHub issue with direct
+      `windows/public/announcements.json` in little-systems/bloom-web and pin a GitHub issue with direct
       installer links.
 
 ## 4. If something is broken
@@ -59,6 +59,7 @@ silently. Run this checklist for every release, every time.
       checks fall back to it.
 - [ ] The 24 h age gate before auto-install gives a window to pull a bad
       release before it rolls out widely.
-- [ ] Reach users on 3.9.1+ via `website/public/announcements.json`; reaching
+- [ ] Reach users on 3.9.1+ via `windows/public/announcements.json` in
+      little-systems/bloom-web; reaching
       older builds requires a pinned issue / website notice, because a broken
       updater is exactly what they cannot use.

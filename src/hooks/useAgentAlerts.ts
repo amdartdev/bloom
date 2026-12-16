@@ -5,7 +5,7 @@ import {
 	agentAlertReducer,
 	agentSessions,
 	EMPTY_ALERTS,
-	shouldHoldSoleUnread,
+	shouldHoldSoleAttention,
 	unreadSessions,
 	type AgentAlert
 } from "../agentAlerts";
@@ -69,16 +69,10 @@ export function useAgentAlerts(mainWindow: boolean, blocked: boolean, hold = fal
 	}, [mainWindow, enabled, blocked, hasEntries, state.active]);
 	useEffect(() => {
 		// An expanded live activity owns the pill until the user collapses it.
-		const soleUnread = shouldHoldSoleUnread(state.entries, state.active);
-		// A single unfinished session stays in the pill instead of moving into
-		// the side bubble. Focusing its row acknowledges it and releases the pill.
-		if (
-			!state.active ||
-			state.active.kind === "working" ||
-			blocked ||
-			hold ||
-			soleUnread
-		)
+		const soleAttention = shouldHoldSoleAttention(state.entries, state.active);
+		// A lone attention state stays visible in the pill; a lone completed
+		// response finishes normally and is acknowledged without a side bubble.
+		if (!state.active || state.active.kind === "working" || blocked || hold || soleAttention)
 			return;
 		const timer = setTimeout(
 			() => dispatch({ type: "finish" }),
