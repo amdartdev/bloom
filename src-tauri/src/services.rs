@@ -2848,6 +2848,14 @@ fn update_dock_interaction(
     let mut is_click_interactive = false;
     let mut is_hovered = false;
     let mut dock_span: Option<(i32, i32)> = None;
+    let drag_held = unsafe {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON,
+        };
+        ((GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0)
+            || ((GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16 & 0x8000) != 0)
+    };
+    let dock_drag_active = DOCK_DRAG_ACTIVE.load(Ordering::Relaxed);
 
     let dock_rect_val = DOCK_WINDOW_RECT.lock().ok().and_then(|g| *g);
 
@@ -2910,12 +2918,34 @@ fn update_dock_interaction(
                     }
                 }
             }
+            if !is_click_interactive && dock_drag_active {
+                if let Ok(rect) = DOCK_DRAG_PREVIEW_RECT.try_lock() {
+                    if let Some(r) = *rect {
+                        let scale = crate::state::webview_scale(
+                            "dock",
+                            dock_win.scale_factor().unwrap_or(1.0),
+                        );
+                        let pad = (12.0 * scale) as i32;
+                        let rx = win_pos.x + (r.x as f64 * scale) as i32 - pad;
+                        let ry = win_pos.y + (r.y as f64 * scale) as i32 - pad;
+                        let rw = (r.width as f64 * scale) as i32 + pad * 2;
+                        let rh = (r.height as f64 * scale) as i32 + pad * 2;
+                        if cursor.x >= rx
+                            && cursor.x <= (rx + rw)
+                            && cursor.y >= ry
+                            && cursor.y <= (ry + rh)
+                        {
+                            is_click_interactive = true;
+                        }
+                    }
+                }
+            }
         }
     }
 
     // Hot-edge detection (Bottom edge). Only a dwelled (armed) edge, a dock
-    // hover, or a recent hover reveals the dock — a pass through the band does
-    // not.
+    // hover, an active external drag over the dock, or a recent hover reveals
+    // the dock — a pass through the band does not.
     let in_dock_hover = DOCK_IS_HOVERED.load(Ordering::Relaxed);
     let scale = dock_win.scale_factor().unwrap_or(1.0);
     let edge_armed = dock_edge_armed_for(app_handle, cursor, now, scale);
@@ -2923,7 +2953,7 @@ fn update_dock_interaction(
         && cursor.x >= mon_x
         && cursor.x <= (mon_x + mon_w);
 
-    if edge_armed || in_dock_hover {
+    if edge_armed || in_dock_hover || dock_drag_active {
         is_hovered = true;
         MH_DOCK_EXPIRY_MS.store(now + 500, Ordering::Relaxed);
     }
@@ -2955,8 +2985,12 @@ fn update_dock_interaction(
     let prev_ignore = MH_LAST_DOCK_IGNORE.load(Ordering::Relaxed);
     let new_ignore = if should_ignore { 1 } else { 0 };
     if prev_ignore != new_ignore {
-        if let Ok(hwnd) = dock_win.hwnd() {
-            re_assert_topmost(hwnd);
+        // Z-order re-assertion is synchronous; skip it while a drag may be
+        // active (matching update_main_interaction) so it cannot hitch the drag.
+        if !drag_held {
+            if let Ok(hwnd) = dock_win.hwnd() {
+                re_assert_topmost(hwnd);
+            }
         }
         MH_LAST_DOCK_IGNORE.store(new_ignore, Ordering::Relaxed);
     }
@@ -2975,6 +3009,18 @@ fn setup_dock_edge_watchdog(app_handle: AppHandle) {
         std::thread::sleep(Duration::from_millis(BOTTOM_EDGE_POLL_MS));
         if CAPTURE_UI_ACTIVE.load(Ordering::Relaxed) || SHUTTING_DOWN.load(Ordering::Relaxed) {
             continue;
+        }
+        if DOCK_DRAG_ACTIVE.load(Ordering::Relaxed) {
+            let button_held = unsafe {
+                use windows::Win32::UI::Input::KeyboardAndMouse::{
+                    GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON,
+                };
+                ((GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0)
+                    || ((GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16 & 0x8000) != 0)
+            };
+            if !button_held {
+                crate::dock_drop::force_end_drag(&app_handle);
+            }
         }
         let mut pt = windows::Win32::Foundation::POINT::default();
         if unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt) }.is_err() {

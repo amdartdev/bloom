@@ -11,6 +11,11 @@ import { useSettingsSync } from "./hooks/useSettingsSync";
 import { useOnboardingReveal } from "./hooks/useOnboardingReveal";
 import { reloadIfMirrorWasStale } from "./hooks/settingsMirror";
 import { dockOverlapSpan, menuInputRect, popupInputRect } from "./dockGeometry";
+import {
+	bridgePreviewRect,
+	buildDockDragTargets,
+	dragTargetsKey
+} from "./dockDragTargets";
 
 import {
 	canMatchByProgram,
@@ -256,6 +261,17 @@ const Dock = memo(function Dock() {
 	const [activeOrder, setActiveOrder] = useState<string[]>([]);
 	const observedTrayPathsRef = useRef(new Set<string>());
 	const [isDragging, setIsDragging] = useState(false);
+	const isDraggingRef = useRef(false);
+	isDraggingRef.current = isDragging;
+	const [isExternalDrag, setIsExternalDrag] = useState(false);
+	const isExternalDragRef = useRef(false);
+	isExternalDragRef.current = isExternalDrag;
+	const [dragHoverTarget, setDragHoverTarget] = useState<{
+		id: string;
+		kind: "app" | "preview";
+	} | null>(null);
+	const lastDragTargetsKeyRef = useRef("");
+	const reportDragTargetsRef = useRef<() => void>(() => {});
 	const [hoveredApp, setHoveredApp] = useState<string | null>(null);
 	const [pressedApp, setPressedApp] = useState<string | null>(null);
 	const [isReady, setIsReady] = useState(false);
@@ -302,7 +318,8 @@ const Dock = memo(function Dock() {
 
 	const isCurrentlyHovered = isDockHovered || isEdgeHovered;
 	const [interactionState, setInteractionState] = useState<"active" | "grace" | "none">("none");
-	const isAnyInteraction = isCurrentlyHovered || !!contextMenu || popupOpen || nativeMenuOpen;
+	const isAnyInteraction =
+		isCurrentlyHovered || isExternalDrag || !!contextMenu || popupOpen || nativeMenuOpen;
 
 	const previewTimerRef = useRef<any>(null);
 	const isPreviewHoveredRef = useRef(false);
@@ -1030,6 +1047,7 @@ const Dock = memo(function Dock() {
 
 	// The tallest the expanded bar has been, which sets the region's bottom band.
 	const dockBandHeightRef = useRef(0);
+	const syncDockRegionRef = useRef<() => void>(() => {});
 	const sendDockRegion = useMemo(
 		() =>
 			createRegionSender((rects) => {
@@ -1045,7 +1063,7 @@ const Dock = memo(function Dock() {
 	// the band clear unless the cursor is at the dock. The floating parts are
 	// measured, padded for their shadows. While an icon is dragged the whole
 	// window is included so the dragged icon isn't clipped.
-	useEffect(() => {
+	const syncDockRegion = () => {
 		const bar = dockRef.current?.getBoundingClientRect();
 		if (bar && isExpanded && !isHidden && isVisible) {
 			dockBandHeightRef.current = Math.max(dockBandHeightRef.current, bar.height);
@@ -1079,7 +1097,9 @@ const Dock = memo(function Dock() {
 			}
 		}
 		sendDockRegion(wanted);
-	});
+	};
+	syncDockRegionRef.current = syncDockRegion;
+	useEffect(syncDockRegion);
 
 	// Reports the native menu/popup hit rectangle. The Add App popup grows from
 	// scaleY 0, so its own transformed box is too short; use the untransformed
@@ -1547,7 +1567,7 @@ const Dock = memo(function Dock() {
 						console.error("Failed to capture thumbnails:", e);
 						setPreviewData(null);
 					}
-				}, 300);
+				}, isExternalDrag ? 120 : 300);
 			} else {
 				setPreviewData(null);
 			}
@@ -1556,7 +1576,126 @@ const Dock = memo(function Dock() {
 		return () => {
 			if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
 		};
-	}, [hoveredApp, isDragging, dockItems]);
+	}, [hoveredApp, isDragging, isExternalDrag, dockItems]);
+
+	// Measure running dock icons & any visible preview thumbnails for native OLE
+	// drag-hover hit-testing (src-tauri/src/dock_drop.rs). Deduplicated so idle
+	// renders send nothing, while targets stay warm on frame 0 of DragEnter.
+	const reportDragTargets = useCallback(() => {
+		const dockEl = dockRef.current;
+		if (!dockEl || !isVisible || isHidden) {
+			if (lastDragTargetsKeyRef.current !== "") {
+				lastDragTargetsKeyRef.current = "";
+				invoke("update_dock_drag_targets", {
+					targets: [],
+					previewRect: null,
+					scale: window.devicePixelRatio
+				}).catch(() => {});
+			}
+			return;
+		}
+		const appById = new Map(dockItems.map((app) => [itemKey(app), app]));
+		const measuredApps: { id: string; app: AppInfo; rect: DOMRect }[] = [];
+		dockEl.querySelectorAll<HTMLElement>("[data-dock-item-key]").forEach((el) => {
+			const id = el.dataset.dockItemKey;
+			if (!id) return;
+			const app = appById.get(id);
+			if (!app) return;
+			measuredApps.push({ id, app, rect: el.getBoundingClientRect() });
+		});
+
+		const measuredPreviews: { hwnd: number; rect: DOMRect }[] = [];
+		dockEl.querySelectorAll<HTMLElement>("[data-preview-hwnd]").forEach((el) => {
+			const hwnd = Number(el.dataset.previewHwnd);
+			if (!Number.isFinite(hwnd) || hwnd === 0) return;
+			measuredPreviews.push({ hwnd, rect: el.getBoundingClientRect() });
+		});
+
+		const targets = buildDockDragTargets(measuredApps, measuredPreviews, dockPreviewEnabled);
+		const tooltipEl = dockEl.querySelector<HTMLElement>(".preview-tooltip");
+		const previewRect = bridgePreviewRect(
+			tooltipEl ? tooltipEl.getBoundingClientRect() : null,
+			dockEl.getBoundingClientRect()
+		);
+		const key = dragTargetsKey(targets, previewRect, window.devicePixelRatio);
+		if (key === lastDragTargetsKeyRef.current) return;
+		lastDragTargetsKeyRef.current = key;
+		invoke("update_dock_drag_targets", {
+			targets,
+			previewRect,
+			scale: window.devicePixelRatio
+		}).catch(() => {
+			if (lastDragTargetsKeyRef.current === key) lastDragTargetsKeyRef.current = "";
+		});
+	}, [dockItems, dockPreviewEnabled, isVisible, isHidden]);
+
+	reportDragTargetsRef.current = reportDragTargets;
+
+	useLayoutEffect(() => {
+		reportDragTargets();
+		// Preview entrance animates over 150ms; re-measure once settled when open.
+		if (!previewData && !isExternalDrag) return;
+		const timer = setTimeout(reportDragTargets, 170);
+		return () => clearTimeout(timer);
+	}, [reportDragTargets, previewData, isExternalDrag, scale, viewportWidth, viewportHeight]);
+
+	// Native OLE drop-target events from src-tauri/src/dock_drop.rs.
+	useEffect(() => {
+		let cancelled = false;
+		let unlisteners: (() => void)[] = [];
+
+		invoke("setup_dock_drop").catch(() => {});
+
+		Promise.all([
+			listen("dock-drag-enter", () => {
+				if (isDraggingRef.current) return;
+				setIsExternalDrag(true);
+				reportDragTargetsRef.current();
+			}),
+			listen<{ id: string; kind: "app" | "preview" | "corridor" } | null>(
+				"dock-drag-over",
+				({ payload }) => {
+					if (isDraggingRef.current) return;
+					if (!payload) {
+						setDragHoverTarget(null);
+						setHoveredApp(null);
+					} else if (payload.kind === "corridor") {
+						// Moving across the gap between icon and preview cards: clear item
+						// highlight but keep hoveredApp so the preview popup stays open.
+						setDragHoverTarget(null);
+					} else if (payload.kind === "app") {
+						setDragHoverTarget({ id: payload.id, kind: "app" });
+						setHoveredApp(payload.id);
+					} else {
+						setDragHoverTarget({ id: payload.id, kind: "preview" });
+					}
+				}
+			),
+			listen("dock-drag-focused", () => {
+				// Selected window is now in front: dismiss the preview so it doesn't
+				// block dropping the dragged file straight into the window.
+				setDragHoverTarget(null);
+				setHoveredApp(null);
+				setPreviewData(null);
+			}),
+			listen("dock-drag-leave", () => {
+				setIsExternalDrag(false);
+				setDragHoverTarget(null);
+				setHoveredApp(null);
+			})
+		]).then((fns) => {
+			if (cancelled) {
+				fns.forEach((fn) => fn());
+			} else {
+				unlisteners = fns;
+			}
+		});
+
+		return () => {
+			cancelled = true;
+			unlisteners.forEach((fn) => fn());
+		};
+	}, []);
 
 	const iconVariants = {
 		idle: { y: 0, scale: 1 },
@@ -1621,14 +1760,22 @@ const Dock = memo(function Dock() {
 					ref={dockRef}
 					layout
 					onUpdate={() => updateDockRectRef.current()}
-					onAnimationComplete={() => updateDockRectRef.current()}
-					onLayoutAnimationComplete={() => updateDockRectRef.current()}
+					onAnimationComplete={() => {
+						updateDockRectRef.current();
+						reportDragTargetsRef.current();
+					}}
+					onLayoutAnimationComplete={() => {
+						updateDockRectRef.current();
+						reportDragTargetsRef.current();
+					}}
 					className={`dock ${isExpanded && !isHidden ? "dock-expanded" : ""} ${isImpacted && !isExpanded && !isHidden ? "dock-impacted" : ""} ${dockIconOnly ? "dock-icon-only" : ""} ${isAdaptive ? "dock-adaptive" : ""}`}
 					onMouseEnter={() => setIsDockHovered(true)}
 					onMouseLeave={() => {
 						setIsDockHovered(false);
-						setHoveredApp(null);
-						setPressedApp(null);
+						if (!isExternalDragRef.current) {
+							setHoveredApp(null);
+							setPressedApp(null);
+						}
 					}}
 					initial={{
 						y: -800,
@@ -1820,13 +1967,14 @@ const Dock = memo(function Dock() {
 										>
 											<motion.div
 												className="dock-icon-wrapper"
+												data-dock-item-key={itemKey(app)}
 												initial={ITEM_INITIAL}
 												animate={ITEM_ANIMATE}
 												exit={ITEM_EXIT}
 												transition={ITEM_ENTRY_TRANSITION}
 												onMouseEnter={() => setHoveredApp(itemKey(app))}
 												onMouseLeave={() => {
-													if (!isPreviewHoveredRef.current) {
+													if (!isPreviewHoveredRef.current && !isExternalDragRef.current) {
 														setHoveredApp(null);
 														setPressedApp(null);
 													}
@@ -1843,25 +1991,36 @@ const Dock = memo(function Dock() {
 																animate={{ opacity: 1, y: 0, scale: 1 }}
 																exit={{ opacity: 0, scale: 0.95 }}
 																transition={{ duration: 0.15 }}
+																onAnimationComplete={() => {
+																	syncDockRegionRef.current();
+																	reportDragTargetsRef.current();
+																}}
 																onMouseEnter={() => {
 																	isPreviewHoveredRef.current = true;
 																}}
 																onMouseLeave={() => {
 																	isPreviewHoveredRef.current = false;
-																	setHoveredApp(null);
-																	setPressedApp(null);
+																	if (!isExternalDragRef.current) {
+																		setHoveredApp(null);
+																		setPressedApp(null);
+																	}
 																}}
 															>
 																<div className="preview-items">
 																	{previewData.previews.map((prev, idx) => (
 																		<div
 																			key={prev.hwnd}
-																			className="preview-item"
+																			data-preview-hwnd={prev.hwnd}
+																			className={`preview-item ${dragHoverTarget?.kind === "preview" && dragHoverTarget.id === `preview:${prev.hwnd}` ? "drag-hover" : ""}`}
 																			onClick={(e) => { e.stopPropagation(); invoke("focus_window", { hwnd: prev.hwnd }); }}
 																		>
 																			<img
 																				src={prev.image}
 																				alt={t("dock.preview.imageAlt", { index: idx })}
+																				onLoad={() => {
+																					syncDockRegionRef.current();
+																					reportDragTargetsRef.current();
+																				}}
 																			/>
 																			<div className="preview-label">{prev.title || app.name}</div>
 																			<button
@@ -1895,7 +2054,7 @@ const Dock = memo(function Dock() {
 													<div className="tooltip">{app.name}</div>
 												)}
 												<motion.div
-													className="dock-icon"
+													className={`dock-icon ${dragHoverTarget?.kind === "app" && dragHoverTarget.id === itemKey(app) ? "drag-hover" : ""}`}
 													variants={iconVariants}
 													animate={
 														pressedApp === itemKey(app)
@@ -1992,10 +2151,11 @@ const Dock = memo(function Dock() {
 										}}
 										exit={{ opacity: 0, scale: 0, transition: { duration: 0.12 } }}
 										className="dock-icon-wrapper"
+										data-dock-item-key={itemKey(app)}
 										onContextMenu={(e) => handleContextMenu(e, app)}
 										onMouseEnter={() => setHoveredApp(itemKey(app))}
 										onMouseLeave={() => {
-											if (!isPreviewHoveredRef.current) {
+											if (!isPreviewHoveredRef.current && !isExternalDragRef.current) {
 												setHoveredApp(null);
 												setPressedApp(null);
 											}
@@ -2020,25 +2180,36 @@ const Dock = memo(function Dock() {
 														animate={{ opacity: 1, y: 0, scale: 1 }}
 														exit={{ opacity: 0, scale: 0.95 }}
 														transition={{ duration: 0.15 }}
+														onAnimationComplete={() => {
+																	syncDockRegionRef.current();
+																	reportDragTargetsRef.current();
+																}}
 														onMouseEnter={() => {
 															isPreviewHoveredRef.current = true;
 														}}
 														onMouseLeave={() => {
 															isPreviewHoveredRef.current = false;
-															setHoveredApp(null);
-															setPressedApp(null);
+															if (!isExternalDragRef.current) {
+																setHoveredApp(null);
+																setPressedApp(null);
+															}
 														}}
 													>
 														<div className="preview-items">
 															{previewData.previews.map((prev, idx) => (
 																<div
 																	key={prev.hwnd}
-																	className="preview-item"
+																	data-preview-hwnd={prev.hwnd}
+																	className={`preview-item ${dragHoverTarget?.kind === "preview" && dragHoverTarget.id === `preview:${prev.hwnd}` ? "drag-hover" : ""}`}
 																	onClick={(e) => { e.stopPropagation(); invoke("focus_window", { hwnd: prev.hwnd }); }}
 																>
 																	<img
 																		src={prev.image}
 																		alt={t("dock.preview.imageAlt", { index: idx })}
+																		onLoad={() => {
+																			syncDockRegionRef.current();
+																			reportDragTargetsRef.current();
+																		}}
 																	/>
 																	<div className="preview-label">{prev.title || app.name}</div>
 																	<button
@@ -2070,7 +2241,7 @@ const Dock = memo(function Dock() {
 											<div className="tooltip">{app.name}</div>
 										)}
 										<motion.div
-											className="dock-icon"
+											className={`dock-icon ${dragHoverTarget?.kind === "app" && dragHoverTarget.id === itemKey(app) ? "drag-hover" : ""}`}
 											variants={iconVariants}
 											animate={
 												pressedApp === itemKey(app)

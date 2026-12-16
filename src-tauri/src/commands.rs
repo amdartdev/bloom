@@ -260,6 +260,9 @@ pub async fn init_dock(app: AppHandle, mode: String) {
         if let Ok(hwnd) = dock_win.hwnd() {
             re_assert_topmost(hwnd);
         }
+        // Re-register the OLE drop target once the dock window is visible (WebView2
+        // may create its render child lazily on first show).
+        crate::dock_drop::setup_dock_drop(app.clone());
 
         // 2. Register as appbar (fixed) or manually position (auto-hide)
         if mode == "fixed" {
@@ -1031,7 +1034,7 @@ fn on_screen_restore_rect(
 /// Apps can leave the off-screen spot Windows parks minimized windows at
 /// (-32000, -32000) as their restore position, and the taskbar would restore
 /// them there too.
-unsafe fn bring_restore_position_on_screen(hwnd: HWND) {
+pub(crate) unsafe fn bring_restore_position_on_screen(hwnd: HWND) {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromPoint, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONEAREST,

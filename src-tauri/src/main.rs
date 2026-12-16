@@ -6,6 +6,7 @@ mod bluetooth;
 mod buds;
 mod commands;
 mod diagnostics;
+mod dock_drop;
 mod dock_extras;
 mod i18n;
 mod jack;
@@ -160,6 +161,8 @@ fn main() {
             set_notch_hovered,
             set_notch_visible,
             setup_shelf_drop,
+            dock_drop::setup_dock_drop,
+            dock_drop::update_dock_drag_targets,
             shelf_thumbnail,
             shelf_drag_icon,
             shelf_prune,
