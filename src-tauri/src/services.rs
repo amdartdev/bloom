@@ -3189,7 +3189,32 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
             let at_right_edge =
                 cursor.x >= (mon_x + mon_w - 8) && cursor.y >= mon_y && cursor.y <= (mon_y + mon_h);
 
-            if at_right_edge {
+            // Keep the hover alive while the cursor rests on the 42x196 card
+            // (matching the left volume card), so scrolling or dragging on the
+            // brightness bar does not let the overlay hide mid-gesture.
+            let over_card = !at_right_edge
+                && MH_LAST_RIGHT_EDGE_HOVER.load(Ordering::Relaxed) != 0
+                && app_handle
+                    .primary_monitor()
+                    .ok()
+                    .flatten()
+                    .is_some_and(|m| {
+                        let bloom_scale = crate::utils::get_bloom_scale(app_handle);
+                        let ms = m.size();
+                        let mp = m.position();
+                        let sc =
+                            crate::state::webview_scale("overlay", m.scale_factor()) * bloom_scale;
+                        let nw = (42.0 * sc) as i32;
+                        let nh = (196.0 * sc) as i32;
+                        let nx = mp.x + ms.width as i32 - nw;
+                        let ny = mp.y + (ms.height as i32 / 2) - (nh / 2);
+                        cursor.x >= nx
+                            && cursor.x <= nx + nw
+                            && cursor.y >= ny
+                            && cursor.y <= ny + nh
+                    });
+
+            if at_right_edge || over_card {
                 MH_RIGHT_EXPIRY_MS.store(now + 500, Ordering::Relaxed);
             }
 

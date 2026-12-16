@@ -22,6 +22,7 @@ import "./Overlay.css";
 import { EdgeSurface } from "./components/EdgeSurface";
 import { initTheme } from "./theme";
 import { Onboarding } from "./components/Onboarding";
+import { createOverlayWheelController } from "./overlayWheel";
 import { createRegionSender, measureElements, type RegionRect } from "./windowRegion";
 
 // ─── App Volume Mixer ───────────────────────────────────────────────────────
@@ -67,19 +68,56 @@ function MixerTile({
 	session,
 	onVolumeChange,
 	onMuteToggle,
-	draggingRef
+	draggingRef,
+	listScrollable
 }: {
 	session: AudioSession;
 	onVolumeChange: (pid: number, volume: number) => void;
 	onMuteToggle: (pid: number) => void;
 	draggingRef: { current: number | null };
+	listScrollable: boolean;
 }) {
 	useTranslation();
 	const [icon, setIcon] = useState<string | null>(null);
 	const [showPercentage, setShowPercentage] = useState(false);
+	const tileRef = useRef<HTMLDivElement>(null);
 	const barRef = useRef<HTMLDivElement>(null);
 	const percentageTimeoutRef = useRef<any>(null);
 	const lastPercentageRef = useRef<number | null>(null);
+	const liveVolumeRef = useRef(session.volume);
+	const onVolumeChangeRef = useRef(onVolumeChange);
+	liveVolumeRef.current = session.volume;
+	onVolumeChangeRef.current = onVolumeChange;
+
+	useEffect(() => {
+		const target = listScrollable ? barRef.current : tileRef.current;
+		if (!target) return;
+		const controller = createOverlayWheelController();
+		const handleWheel = (event: WheelEvent) => {
+			if (event.ctrlKey) return;
+			const action = controller.handleWheel(event);
+			if (!action) {
+				// Prevent small sub-threshold vertical trackpad movements on the bar
+				// from scrolling the underlying mixer list.
+				if (Math.abs(event.deltaY) >= Math.abs(event.deltaX)) {
+					event.preventDefault();
+					event.stopPropagation();
+				}
+				return;
+			}
+			if (action.kind !== "adjust") return;
+			event.preventDefault();
+			event.stopPropagation();
+			const next = Math.max(
+				0,
+				Math.min(1, Math.round(liveVolumeRef.current * 100 + action.deltaPercent) / 100)
+			);
+			liveVolumeRef.current = next;
+			onVolumeChangeRef.current(session.pid, next);
+		};
+		target.addEventListener("wheel", handleWheel, { passive: false });
+		return () => target.removeEventListener("wheel", handleWheel);
+	}, [session.pid, listScrollable]);
 
 	useEffect(() => {
 		if (!session.process_path) return;
@@ -130,14 +168,15 @@ function MixerTile({
 	};
 
 	return (
-		<div className="volume-mixer-tile">
+		<div ref={tileRef} className="volume-mixer-tile">
 			<div
 				ref={barRef}
 				className="volume-mixer-bar"
 				onMouseDown={handleMouseDown}
 				onTouchStart={(e) => volumeFromY(e.touches[0].clientY)}
+				onTouchMove={(e) => volumeFromY(e.touches[0].clientY)}
 				title={`${session.name} — ${percentage}%`}
-				style={{ cursor: "pointer" }}
+				style={{ cursor: "pointer", touchAction: "none" }}
 			>
 				<motion.div
 					className="volume-mixer-fill"
@@ -208,6 +247,43 @@ function VolumeNotch({
 	const barRef = useRef<HTMLDivElement>(null);
 	const shellRef = useRef<HTMLDivElement>(null);
 	const draggingRef = useRef<number | null>(null);
+	const liveVolumeRef = useRef(volume);
+	const onVolumeChangeRef = useRef(onVolumeChange);
+	const onMixerExpandedChangeRef = useRef(onMixerExpandedChange);
+	liveVolumeRef.current = volume;
+	onVolumeChangeRef.current = onVolumeChange;
+	onMixerExpandedChangeRef.current = onMixerExpandedChange;
+
+	useEffect(() => {
+		const el = shellRef.current;
+		if (!el) return;
+		const controller = createOverlayWheelController({ enableHorizontalSwipe: true });
+		const handleWheel = (event: WheelEvent) => {
+			if (event.ctrlKey) return;
+			const target = event.target as HTMLElement | null;
+			const inMixerPanel = Boolean(target?.closest(".volume-mixer-panel"));
+			const action = controller.handleWheel(event);
+			if (!action) {
+				if (!inMixerPanel) event.preventDefault();
+				return;
+			}
+			if (action.kind === "horizontal-swipe") {
+				event.preventDefault();
+				onMixerExpandedChangeRef.current(action.direction === "right");
+				return;
+			}
+			if (inMixerPanel) return;
+			event.preventDefault();
+			const next = Math.max(
+				0,
+				Math.min(1, Math.round(liveVolumeRef.current * 100 + action.deltaPercent) / 100)
+			);
+			liveVolumeRef.current = next;
+			onVolumeChangeRef.current(next);
+		};
+		el.addEventListener("wheel", handleWheel, { passive: false });
+		return () => el.removeEventListener("wheel", handleWheel);
+	}, []);
 
 	const [sessions, setSessions] = useState<AudioSession[]>(lastKnownSessions);
 	const [sessionsLoaded, setSessionsLoaded] = useState(false);
@@ -431,7 +507,8 @@ function VolumeNotch({
 						className="volume-notch-bar"
 						onMouseDown={handleMouseDown}
 						onTouchStart={handleBarInteraction}
-						style={{ cursor: "pointer" }}
+						onTouchMove={handleBarInteraction}
+						style={{ cursor: "pointer", touchAction: "none" }}
 					>
 						<motion.div
 							className="volume-notch-fill"
@@ -496,6 +573,7 @@ function VolumeNotch({
 											onVolumeChange={handleAppVolumeChange}
 											onMuteToggle={handleAppMuteToggle}
 											draggingRef={draggingRef}
+											listScrollable={sessions.length > MIXER_MAX_COLUMNS}
 										/>
 									))
 								)}
@@ -536,6 +614,28 @@ function BrightnessNotch({
 	onBrightnessChange: (val: number) => void;
 }) {
 	const barRef = useRef<HTMLDivElement>(null);
+	const cardRef = useRef<HTMLDivElement>(null);
+	const liveBrightnessRef = useRef(brightness);
+	const onBrightnessChangeRef = useRef(onBrightnessChange);
+	liveBrightnessRef.current = brightness;
+	onBrightnessChangeRef.current = onBrightnessChange;
+
+	useEffect(() => {
+		const el = cardRef.current;
+		if (!el) return;
+		const controller = createOverlayWheelController();
+		const handleWheel = (event: WheelEvent) => {
+			if (event.ctrlKey) return;
+			event.preventDefault();
+			const action = controller.handleWheel(event);
+			if (!action || action.kind !== "adjust") return;
+			const next = Math.max(0, Math.min(100, Math.round(liveBrightnessRef.current + action.deltaPercent)));
+			liveBrightnessRef.current = next;
+			onBrightnessChangeRef.current(next);
+		};
+		el.addEventListener("wheel", handleWheel, { passive: false });
+		return () => el.removeEventListener("wheel", handleWheel);
+	}, []);
 
 	const handleBarInteraction = (e: React.MouseEvent | React.TouchEvent) => {
 		if (!barRef.current) return;
@@ -573,7 +673,7 @@ function BrightnessNotch({
 			}}
 			transition={{ type: "spring", stiffness: 450, damping: 25, mass: 0.7 }}
 		>
-			<div className="brightness-notch">
+			<div ref={cardRef} className="brightness-notch">
 				<EdgeSurface edge="right" />
 				<motion.div
 					className="brightness-notch-content-group"
@@ -587,7 +687,8 @@ function BrightnessNotch({
 						className="brightness-notch-bar"
 						onMouseDown={handleMouseDown}
 						onTouchStart={handleBarInteraction}
-						style={{ cursor: "pointer" }}
+						onTouchMove={handleBarInteraction}
+						style={{ cursor: "pointer", touchAction: "none" }}
 					>
 						<motion.div
 							className="brightness-notch-fill"
