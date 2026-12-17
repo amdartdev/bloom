@@ -16,6 +16,7 @@ mod settings_window;
 mod shelf;
 mod shelf_preview;
 mod state;
+mod system;
 mod tray;
 mod types;
 mod updater;
@@ -216,6 +217,7 @@ fn main() {
             get_ram_usage,
             get_disk_space,
             get_network_speed,
+            system::get_system_snapshot,
             export_settings_to_file,
             import_settings_from_file,
             reset_settings,

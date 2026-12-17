@@ -16,7 +16,7 @@ Run from the repo root unless noted. Bun 1.4.0, Rust 1.95.0 (pinned in `rust-too
 - `cargo test --locked` in `src-tauri` — pure-function unit tests. Runs fast on Windows and runs in CI
 - `bun run bump <x.y.z>` — bumps `package.json`, `tauri.conf.json`, `Cargo.toml`, `Cargo.lock` together
 - `bun run release <x.y.z>` — bump + commit + tag + push, must be on `main`. The release workflow fails unless all four version files match the tag. Before/after releasing, follow `RELEASE_CHECKLIST.md` (updater manifest verification, N‑1 install smoke test)
-- `website/` is a separate static site: use `npm install` / `npm run dev` there. Root scripts and CI do not build it
+- The website (https://bloom.sehaz.space) lives in `windows/` of [little-systems/bloom-web](https://github.com/little-systems/bloom-web), not in this repository
 
 ## Architecture
 
@@ -34,7 +34,7 @@ Run from the repo root unless noted. Bun 1.4.0, Rust 1.95.0 (pinned in `rust-too
 
 ## Localization
 
-- Every feature or fix that adds or changes app-facing text must include the English entries in `src/i18n/locales/en.json` and use the helpers in `src/i18n`. This includes settings labels/descriptions, menus, onboarding, dialogs, notices, tooltips, placeholders, and accessibility labels. Do not hardcode new English UI text. Logs, internal identifiers, and names/content supplied by Windows or the user are not translations. `website/` is separate from the app catalogs.
+- Every feature or fix that adds or changes app-facing text must include the English entries in `src/i18n/locales/en.json` and use the helpers in `src/i18n`. This includes settings labels/descriptions, menus, onboarding, dialogs, notices, tooltips, placeholders, and accessibility labels. Do not hardcode new English UI text. Logs, internal identifiers, and names/content supplied by Windows or the user are not translations. The website is separate from the app catalogs.
 - Keep standard i18next JSON v4: nested message keys, `{{name}}` placeholders, and plural keys such as `message_one` / `message_other`. Use `t("semantic.key", { name })` or `tCount("semantic.message", count)`. Translate complete messages rather than concatenated sentence fragments. Do not introduce a custom catalog format or plural/interpolation engine.
 - English is the complete source of truth. Other language files may be partial; missing or invalid messages must safely fall back to English, including plurals. Do not require every language to be updated for a new feature, copy untranslated English into target catalogs, or generate unreviewed translations to fill coverage. When English meaning changes, use a new semantic key or explicitly request review of existing translations.
 - Components that render localized text must call `useTranslation()` to update on language changes. Include the locale in memo dependencies when caching localized output. Use stable identifiers for program behavior, never displayed/translated labels. Keep language persistence and cross-window updates on the existing settings sync path.
