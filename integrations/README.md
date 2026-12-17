@@ -47,21 +47,22 @@ Codex. Older hooks that send `checking` also display **Working**.
 The compact live activity is a single row at the normal 36px notch height. Its
 animated logo, status and elapsed wall time stay in place. When the rows are
 collapsed, the logo carries a count badge if more than one session is active.
-Clicking the logo expands the
-same live activity downward into session rows; the top row, status and elapsed
-time remain. The rows collapse when the pointer leaves the notch. Clicking
+Clicking the logo expands the same live activity downward into session rows;
+the top row, status and elapsed time remain. The rows collapse when the pointer
+leaves the notch. Clicking
 anywhere else on the row opens the normal notch. A session row focuses that
 session in the top row. This is an expanded live activity, not a separate notch
 panel. There are no center dots, checkmark or close button.
 
 Status changes preserve elapsed time. Completion holds for four seconds before
 the notch returns to other content; the timer freezes at completion. New work
-resets it. A completed response remains in the session list with an unread
-highlight until it is focused; the row expires after ten minutes. When only one
-live session exists, a completed or attention state stays in the main pill
-instead of moving into the side bubble. Attention remains highlighted until the
-agent resumes or exits. A single aggregate bubble beside the notch shows other
-sessions that need review; clicking it focuses the most urgent one.
+resets it. A completed response stays in the session list; when other live
+sessions remain it keeps an unread highlight and moves to the side bubble after
+the hold. A lone result is acknowledged at the end of that hold, so the pill
+simply returns to normal and no side bubble remains. The row expires after ten
+minutes. Attention remains highlighted until the agent resumes or exits; a lone
+attention stays in the main pill. A single aggregate bubble beside the notch
+shows other sessions that need review; clicking it focuses the most urgent one.
 
 A `Stop` hook means the response is ready, not that every task or test succeeded.
 OpenCode permission/question replies resume work; Claude/Codex resume on subsequent

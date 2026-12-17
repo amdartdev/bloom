@@ -13,6 +13,7 @@ import {
 	Archive,
 	Headphones,
 	SlidersHorizontal,
+	Activity,
 	X
 } from "lucide-react";
 import { SettingRow } from "./SettingRow";
@@ -24,6 +25,7 @@ import type { NotchPanelChoice } from "./useSettings";
 const PANEL_CHOICES: readonly { panel: NotchPanelChoice; labelKey: string }[] = [
 	{ panel: "calendar", labelKey: "preview.panels.calendar" },
 	{ panel: "command-center", labelKey: "ui.notchTab.commandCenter" },
+	{ panel: "system", labelKey: "ui.notchTab.system" },
 	{ panel: "devices", labelKey: "ui.connectedDevicesPanel.connectedDevices" }
 ];
 
@@ -40,6 +42,8 @@ interface NotchTabProps {
 	toggleControlsPanel: () => void;
 	devicesPanelEnabled: boolean;
 	toggleDevicesPanel: () => void;
+	systemPanelEnabled: boolean;
+	toggleSystemPanel: () => void;
 	enabledPanelCount: number;
 	notchRememberPanel: boolean;
 	toggleNotchRememberPanel: () => void;
@@ -92,6 +96,8 @@ export function NotchTab({
 	toggleControlsPanel,
 	devicesPanelEnabled,
 	toggleDevicesPanel,
+	systemPanelEnabled,
+	toggleSystemPanel,
 	enabledPanelCount,
 	notchRememberPanel,
 	toggleNotchRememberPanel,
@@ -129,6 +135,7 @@ export function NotchTab({
 	const panelOn: Record<NotchPanelChoice, boolean> = {
 		calendar: calendarEnabled,
 		"command-center": controlsPanelEnabled,
+		system: systemPanelEnabled,
 		devices: devicesPanelEnabled
 	};
 	const firstPanelOn = PANEL_CHOICES.find(({ panel }) => panelOn[panel])?.panel ?? "command-center";
@@ -247,6 +254,23 @@ export function NotchTab({
 							checked={controlsPanelEnabled}
 							disabled={isLastPanel(controlsPanelEnabled)}
 							onChange={toggleControlsPanel}
+						/>
+						<span className="slider"></span>
+					</label>
+				</SettingRow>
+
+				<SettingRow
+					previewId="system-panel"
+					icon={Activity}
+					label={t("ui.notchTab.system")}
+					desc={t("ui.notchTab.systemPanelDesc")}
+				>
+					<label className="toggle-switch" title={lastPanelTitle(systemPanelEnabled)}>
+						<input
+							type="checkbox"
+							checked={systemPanelEnabled}
+							disabled={isLastPanel(systemPanelEnabled)}
+							onChange={toggleSystemPanel}
 						/>
 						<span className="slider"></span>
 					</label>

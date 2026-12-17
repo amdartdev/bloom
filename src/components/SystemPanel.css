@@ -1,0 +1,125 @@
+/* The System panel: a small, quiet widget grid. No charts, no colour coding,
+   no list rows — just the numbers worth glancing at. Sits below the notch's
+   36px top strip like the other panels. */
+.sys-panel {
+	position: absolute;
+	top: 36px;
+	left: 0;
+	width: 100%;
+	height: calc(100% - 36px);
+	box-sizing: border-box;
+	z-index: 2;
+	padding: 2px 12px 10px;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	color: var(--bloom-text, white);
+	border-radius: 0 0 18px 18px;
+	overflow: hidden;
+	font-size: 11px;
+	user-select: none;
+}
+
+.sys-header {
+	flex: none;
+	display: flex;
+	align-items: center;
+	height: 20px;
+	padding: 0 2px;
+}
+
+.sys-title {
+	font-size: 12.5px;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+}
+
+.sys-grid {
+	flex: 1;
+	min-height: 0;
+	display: grid;
+	grid-template-columns: repeat(6, 1fr);
+	grid-template-rows: 1.12fr 1fr;
+	gap: 6px;
+}
+
+.sys-tile {
+	min-width: 0;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	grid-column: span 3;
+	padding: 8px 10px 7px;
+	border-radius: 12px;
+	background: var(--bloom-group-bg, rgba(255, 255, 255, 0.04));
+	border: 1px solid var(--bloom-border, rgba(255, 255, 255, 0.1));
+	overflow: hidden;
+}
+
+.sys-tile--compact {
+	grid-column: span 2;
+	padding: 7px 9px 6px;
+}
+
+.sys-tile-head {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.6));
+}
+
+.sys-tile-icon {
+	flex: none;
+	opacity: 0.55;
+}
+
+.sys-tile--compact .sys-tile-icon {
+	width: 10px;
+	height: 10px;
+}
+
+.sys-tile-label {
+	font-size: 9.5px;
+	font-weight: 500;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.sys-tile--compact .sys-tile-label {
+	font-size: 9px;
+}
+
+.sys-tile-value {
+	margin-top: auto;
+	padding-top: 3px;
+	font-size: 20px;
+	font-weight: 600;
+	line-height: 1.1;
+	letter-spacing: -0.025em;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.sys-tile--compact .sys-tile-value {
+	font-size: 15px;
+	letter-spacing: -0.015em;
+}
+
+.sys-tile-detail {
+	margin-top: 1px;
+	font-size: 8.5px;
+	font-weight: 400;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.6));
+	opacity: 0.65;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.sys-tile--compact .sys-tile-detail {
+	font-size: 8px;
+}
