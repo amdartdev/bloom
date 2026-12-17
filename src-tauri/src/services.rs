@@ -517,7 +517,7 @@ unsafe extern "system" fn focus_event_proc(
 
 static THUMB_CAPTURE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
-const MAX_CACHED_THUMBNAILS: usize = 15;
+const MAX_CACHED_THUMBNAILS: usize = 8;
 
 fn trim_thumbnail_cache(
     cache: &mut std::collections::HashMap<isize, (String, i64)>,
@@ -547,9 +547,6 @@ pub fn cache_thumbnail(hwnd: isize, image: String) {
         return;
     };
     guard.insert(hwnd, (image, crate::utils::get_now_ms()));
-    if guard.len() <= MAX_CACHED_THUMBNAILS {
-        return;
-    }
 
     use windows::Win32::UI::WindowsAndMessaging::IsWindow;
     trim_thumbnail_cache(&mut guard, hwnd, |key| unsafe {
@@ -1100,12 +1097,10 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                             last_muted = is_muted;
                             crate::state::CURRENT_VOLUME
                                 .store((vol * 100.0) as u32, Ordering::Relaxed);
-                            let _ = handle_system.emit(
-                                "volume-change",
-                                VolumeChangeEvent {
-                                    volume: vol,
-                                    is_muted,
-                                },
+                            crate::overlay_window::emit_volume_change(
+                                &handle_system,
+                                vol,
+                                is_muted,
                             );
                             hide_osd("bloom-volume-overlay-enabled");
                         }
@@ -1325,8 +1320,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 }
                 last_brightness = brightness;
                 CURRENT_BRIGHTNESS.store(brightness, Ordering::Relaxed);
-                let _ = handle_brightness
-                    .emit("brightness-change", BrightnessChangeEvent { brightness });
+                crate::overlay_window::emit_brightness_change(&handle_brightness, brightness);
             }
         }
         // Fall back to polling when the subscription is unavailable or ends.
@@ -1341,8 +1335,10 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                     if brightness != last_brightness {
                         last_brightness = brightness;
                         CURRENT_BRIGHTNESS.store(brightness, Ordering::Relaxed);
-                        let _ = handle_brightness
-                            .emit("brightness-change", BrightnessChangeEvent { brightness });
+                        crate::overlay_window::emit_brightness_change(
+                            &handle_brightness,
+                            brightness,
+                        );
                     }
                 }
             }
@@ -3219,7 +3215,7 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
             let prev = MH_LAST_LEFT_EDGE_HOVER.load(Ordering::Relaxed);
             let new_val = if final_left_hover { 1 } else { 0 };
             if prev != new_val {
-                let _ = app_handle.emit("volume-edge-hover", final_left_hover);
+                crate::overlay_window::emit_volume_edge_hover(app_handle, final_left_hover);
                 MH_LAST_LEFT_EDGE_HOVER.store(new_val, Ordering::Relaxed);
             }
         } else {
@@ -3268,7 +3264,7 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
             let prev = MH_LAST_RIGHT_EDGE_HOVER.load(Ordering::Relaxed);
             let new_val = if final_right_hover { 1 } else { 0 };
             if prev != new_val {
-                let _ = app_handle.emit("brightness-edge-hover", final_right_hover);
+                crate::overlay_window::emit_brightness_edge_hover(app_handle, final_right_hover);
                 MH_LAST_RIGHT_EDGE_HOVER.store(new_val, Ordering::Relaxed);
             }
         } else {
@@ -3676,8 +3672,11 @@ fn is_web_app_shortcut(path: &std::path::Path, depth: i32) -> bool {
 }
 
 pub fn sync_overlays(app: &AppHandle) {
-    // Don't reposition while splash is playing
-    if crate::state::OVERLAY_IN_SPLASH.load(Ordering::Relaxed) {
+    // Don't reposition while splash is playing or while the overlay is
+    // suspended (shrunk to 1x1 to release its full-screen compositor surface).
+    if crate::state::OVERLAY_IN_SPLASH.load(Ordering::Relaxed)
+        || OVERLAY_SUSPENDED.load(Ordering::Relaxed)
+    {
         return;
     }
     // Full-screen overlay — notches render at left/right edges via CSS
@@ -4645,19 +4644,106 @@ pub fn watch_webview_processes(app: &AppHandle) {
     }
 }
 
+static OVERLAY_SUSPENDED: AtomicBool = AtomicBool::new(false);
+static OVERLAY_SUSPEND_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Hides and suspends the full-screen overlay WebView2 when it is idle so its
+/// Chromium renderer releases working-set memory until the next HUD event, then
+/// destroys the window after 15s of continued inactivity to free the process.
+pub fn suspend_overlay_webview(app: &AppHandle) {
+    if ONBOARDING_ACTIVE.load(Ordering::Relaxed)
+        || crate::state::OVERLAY_IN_SPLASH.load(Ordering::Relaxed)
+        || SHUTTING_DOWN.load(Ordering::Relaxed)
+    {
+        return;
+    }
+    let Some(ov_win) = app.get_webview_window("overlay") else {
+        return;
+    };
+    let gen = OVERLAY_SUSPEND_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    OVERLAY_SUSPENDED.store(true, Ordering::SeqCst);
+    let _ = ov_win.hide();
+    // Shrink the hidden window to 1x1 so Chromium/DWM release the full-screen
+    // transparent swapchain; `sync_overlays` restores the monitor size on wake.
+    let _ = ov_win.set_size(tauri::PhysicalSize::new(1, 1));
+    let _ = ov_win.with_webview(move |webview| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+        use webview2_com::TrySuspendCompletedHandler;
+        use windows_core::Interface;
+
+        // Abort if a wake arrived before this UI-thread closure ran.
+        if !OVERLAY_SUSPENDED.load(Ordering::SeqCst) {
+            return;
+        }
+        let controller = webview.controller();
+        let _ = controller.SetIsVisible(false);
+        if let Ok(core) = controller.CoreWebView2() {
+            if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+                let _ =
+                    core3.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(()))));
+            }
+        }
+    });
+
+    // After 15s of staying suspended without any wake event, destroy the idle
+    // overlay window so its WebView2 renderer process exits completely.
+    let destroy_handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        if OVERLAY_SUSPENDED.load(Ordering::SeqCst)
+            && OVERLAY_SUSPEND_GEN.load(Ordering::SeqCst) == gen
+        {
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                let _ = crate::overlay_window::destroy_idle_overlay_sync(&destroy_handle);
+            })
+            .await;
+        }
+    });
+}
+
+/// Resumes the overlay WebView2 if it was suspended so it can process incoming
+/// HUD, edge-hover, settings, or update events immediately.
+pub fn wake_overlay_webview(app: &AppHandle) {
+    OVERLAY_SUSPEND_GEN.fetch_add(1, Ordering::SeqCst);
+    if !OVERLAY_SUSPENDED.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    let Some(ov_win) = app.get_webview_window("overlay") else {
+        return;
+    };
+    let _ = ov_win.with_webview(move |webview| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+        use windows_core::Interface;
+
+        let controller = webview.controller();
+        let _ = controller.SetIsVisible(true);
+        if let Ok(core) = controller.CoreWebView2() {
+            if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+                let _ = core3.Resume();
+            }
+        }
+    });
+}
+
 pub fn watch_webview_process(app: &AppHandle, window: &tauri::WebviewWindow) {
     let handle = app.clone();
     let _ = window.with_webview(move |webview| unsafe {
         use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
             COREWEBVIEW2_PROCESS_FAILED_KIND,
             COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
             COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
         };
         use webview2_com::ProcessFailedEventHandler;
+        use windows_core::Interface;
 
         let Ok(core) = webview.controller().CoreWebView2() else {
             return;
         };
+        // Ask Chromium to trim V8/Blink/Skia caches aggressively when idle.
+        if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
+            let _ = core19.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
+        }
         let mut token = 0i64;
         let _ = core.add_ProcessFailed(
             &ProcessFailedEventHandler::create(Box::new(move |_, args| {
@@ -4806,9 +4892,10 @@ mod tests {
             .map(|key| (key, (String::new(), key as i64)))
             .collect();
         trim_thumbnail_cache(&mut cache, 19, |_| true);
-        assert_eq!(cache.len(), 15);
+        assert_eq!(cache.len(), super::MAX_CACHED_THUMBNAILS);
         assert!(cache.contains_key(&19));
-        assert!((0..5).all(|key| !cache.contains_key(&key)));
+        let evicted = 20 - super::MAX_CACHED_THUMBNAILS;
+        assert!((0..evicted as isize).all(|key| !cache.contains_key(&key)));
     }
 
     #[test]

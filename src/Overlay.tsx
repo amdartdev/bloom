@@ -746,6 +746,7 @@ function OverlayApp() {
 	);
 	const timeoutRef = useRef<any>(null);
 	const hideWindowTimeoutRef = useRef<any>(null);
+	const suspendWindowTimeoutRef = useRef<any>(null);
 	const splashActiveRef = useRef(false);
 	const mixerExpandedRef = useRef(false);
 	const onboardingActiveRef = useRef(false);
@@ -991,6 +992,82 @@ function OverlayApp() {
 		if (!brightnessOverlayEnabled && mode === "brightness") setMode("idle");
 	}, [brightnessOverlayEnabled, mode]);
 
+	// Consume any event that recreated this overlay window after it was
+	// destroyed while idle, so the triggering keypress/hover is never lost.
+	useEffect(() => {
+		type PendingOverlayEvent =
+			| { type: "volume-change"; volume: number; is_muted: boolean }
+			| { type: "brightness-change"; brightness: number }
+			| { type: "volume-edge-hover"; hovered: boolean }
+			| { type: "brightness-edge-hover"; hovered: boolean }
+			| { type: "open-onboarding" }
+			| { type: "auto-update-status"; status: string; progress?: number | null };
+
+		let disposed = false;
+		invoke<PendingOverlayEvent | null>("take_pending_overlay_event")
+			.then((pending) => {
+				if (disposed || !pending) return;
+				switch (pending.type) {
+					case "volume-change":
+						if (splashActiveRef.current || !volumeOverlayEnabled) return;
+						void invoke("hide_native_osd");
+						setVolume(pending.volume);
+						setIsMuted(pending.is_muted);
+						setMode("volume");
+						resetHideTimeout();
+						break;
+					case "brightness-change":
+						if (splashActiveRef.current || !brightnessOverlayEnabled) return;
+						void invoke("hide_native_osd");
+						setBrightness(pending.brightness);
+						setMode("brightness");
+						resetHideTimeout();
+						break;
+					case "volume-edge-hover":
+						if (splashActiveRef.current || !volumeOverlayEnabled || !volumeEdgeEnabled) return;
+						if (pending.hovered) {
+							setMode("volume");
+							if (timeoutRef.current) clearTimeout(timeoutRef.current);
+						}
+						break;
+					case "brightness-edge-hover":
+						if (splashActiveRef.current || !brightnessOverlayEnabled || !brightnessEdgeEnabled)
+							return;
+						if (pending.hovered) {
+							setMode("brightness");
+							if (timeoutRef.current) clearTimeout(timeoutRef.current);
+						}
+						break;
+					case "open-onboarding":
+						void beginOnboarding();
+						break;
+					case "auto-update-status":
+						if (onboardingActiveRef.current) return;
+						setUpdateStatus(pending.status);
+						if (pending.progress !== undefined && pending.progress !== null) {
+							setUpdateProgress(pending.progress);
+						}
+						if (
+							pending.status === "checking" ||
+							pending.status === "downloading" ||
+							pending.status === "installing"
+						) {
+							splashActiveRef.current = true;
+							setMode("updating");
+							void invoke("set_splash_fullscreen", { fullscreen: true });
+						}
+						break;
+				}
+			})
+			.catch(() => {});
+
+		return () => {
+			disposed = true;
+		};
+		// Run once on mount to replay the event that spawned this window.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
+
 	// ── Window Visibility Management ──
 	useEffect(() => {
 		const syncWindow = async () => {
@@ -1000,11 +1077,19 @@ function OverlayApp() {
 					clearTimeout(hideWindowTimeoutRef.current);
 					hideWindowTimeoutRef.current = null;
 				}
+				if (suspendWindowTimeoutRef.current) {
+					clearTimeout(suspendWindowTimeoutRef.current);
+					suspendWindowTimeoutRef.current = null;
+				}
 
 				if (mode === "idle") {
-					// Wait for exit animation to finish before hiding
+					// Wait for exit animation to finish before hiding, then suspend;
+					// the backend destroys the idle overlay after 15s of staying suspended.
 					hideWindowTimeoutRef.current = setTimeout(async () => {
 						await appWindow.hide();
+						suspendWindowTimeoutRef.current = setTimeout(() => {
+							void invoke("suspend_overlay_webview").catch(() => {});
+						}, 2000);
 					}, 400);
 				} else {
 					// Position the window first, then show
@@ -1023,6 +1108,7 @@ function OverlayApp() {
 
 		return () => {
 			if (hideWindowTimeoutRef.current) clearTimeout(hideWindowTimeoutRef.current);
+			if (suspendWindowTimeoutRef.current) clearTimeout(suspendWindowTimeoutRef.current);
 		};
 	}, [mode]);
 

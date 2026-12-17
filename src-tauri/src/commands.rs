@@ -1815,6 +1815,17 @@ pub fn schedule_icon_cache_save(app: AppHandle) {
     });
 }
 
+const MAX_CACHED_ICONS: usize = 128;
+
+fn insert_cached_icon(cache: &mut HashMap<String, String>, key: String, value: String) {
+    if cache.len() >= MAX_CACHED_ICONS && !cache.contains_key(&key) {
+        if let Some(evict_key) = cache.keys().next().cloned() {
+            cache.remove(&evict_key);
+        }
+    }
+    cache.insert(key, value);
+}
+
 #[tauri::command]
 pub async fn get_app_icon(
     app: AppHandle,
@@ -1843,7 +1854,7 @@ pub async fn get_app_icon(
             if let Ok(existing) =
                 serde_json::from_str::<std::collections::HashMap<String, String>>(&content)
             {
-                map = existing;
+                map = existing.into_iter().take(MAX_CACHED_ICONS).collect();
             }
         }
         std::sync::Mutex::new(map)
@@ -1907,7 +1918,7 @@ pub async fn get_app_icon(
 
         if let Some(base64) = result {
             if let Ok(mut c) = cache.lock() {
-                c.insert(cache_key.clone(), base64.clone());
+                insert_cached_icon(&mut c, cache_key.clone(), base64.clone());
             }
             schedule_icon_cache_save(app);
             return Ok(Some(base64));
@@ -1982,7 +1993,7 @@ pub async fn get_app_icon(
 
         if let Some(base64) = result {
             if let Ok(mut c) = cache.lock() {
-                c.insert(cache_key.clone(), base64.clone());
+                insert_cached_icon(&mut c, cache_key.clone(), base64.clone());
             }
             schedule_icon_cache_save(app);
             return Ok(Some(base64));
@@ -2055,7 +2066,7 @@ pub async fn get_app_icon(
 
             if let Some(ref base64) = icon_data {
                 if let Ok(mut lock) = ICON_CACHE.get().unwrap().lock() {
-                    lock.insert(ck_clone, base64.clone());
+                    insert_cached_icon(&mut lock, ck_clone, base64.clone());
                 }
             }
             icon_data
@@ -2476,8 +2487,16 @@ pub fn hide_overlay(app: AppHandle) {
 }
 
 #[tauri::command]
+pub fn suspend_overlay_webview(app: AppHandle) {
+    crate::services::suspend_overlay_webview(&app);
+}
+
+#[tauri::command]
 pub fn set_splash_fullscreen(app: AppHandle, fullscreen: bool) {
     crate::state::OVERLAY_IN_SPLASH.store(fullscreen, Ordering::Relaxed);
+    if fullscreen {
+        crate::services::wake_overlay_webview(&app);
+    }
     if let Some(win) = app.get_webview_window("overlay") {
         if fullscreen {
             let _ = win.hide();
@@ -3388,6 +3407,7 @@ pub fn save_setting(app: AppHandle, key: String, value: serde_json::Value) -> Re
     })?;
 
     // Broadcast so all windows sync — emit the key as-is (bloom-prefixed)
+    crate::services::wake_overlay_webview(&app);
     let _ = app.emit(
         "settings-changed",
         serde_json::json!({ "key": &key, "value": &settings[&key] }),
@@ -3667,10 +3687,7 @@ pub fn set_brightness(app: AppHandle, brightness: u32) {
     let val = brightness.min(100);
     crate::state::CURRENT_BRIGHTNESS.store(val, Ordering::Relaxed);
     crate::state::LAST_BRIGHTNESS_CHANGE.store(crate::utils::get_now_ms(), Ordering::Relaxed);
-    let _ = app.emit(
-        "brightness-change",
-        BrightnessChangeEvent { brightness: val },
-    );
+    crate::overlay_window::emit_brightness_change(&app, val);
     if let Some(tx) = crate::state::BRIGHTNESS_SENDER.get() {
         let _ = tx.send(val);
     }
@@ -4053,6 +4070,7 @@ fn apply_imported_settings(app: &AppHandle, settings: &str) -> Result<(), String
     drop(_guard);
 
     // Broadcast changes for every imported key so all windows re-sync
+    crate::services::wake_overlay_webview(app);
     for (key, value) in &imported {
         let _ = app.emit(
             "settings-changed",
@@ -4114,6 +4132,7 @@ pub fn reset_settings(app: AppHandle) -> Result<(), String> {
     // Mirror the external-edit watcher so every open window drops the removed
     // keys from localStorage. The caller restarts Bloom right after, but this
     // keeps the reset correct even if a window lingers.
+    crate::services::wake_overlay_webview(&app);
     for key in removed {
         let _ = app.emit(
             "settings-external-changed",
@@ -4223,6 +4242,9 @@ pub fn setup_settings_watcher(app: AppHandle) {
                 };
                 if let Some((changed, removed)) = changes {
                     // Both file and cache locks are released before emitting.
+                    if !changed.is_empty() || !removed.is_empty() {
+                        crate::services::wake_overlay_webview(&app);
+                    }
                     for (key, value) in &changed {
                         let _ = app.emit(
                             "settings-external-changed",

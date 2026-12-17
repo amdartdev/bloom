@@ -68,6 +68,10 @@ pub fn open_onboarding(app: AppHandle) -> Result<(), String> {
     if crate::state::OVERLAY_IN_SPLASH.load(Ordering::Relaxed) {
         return Err("Please wait for Bloom's startup or update to finish.".into());
     }
+    crate::overlay_window::wake_for_event(
+        &app,
+        crate::overlay_window::PendingOverlayEvent::OpenOnboarding,
+    );
     app.emit_to("overlay", "open-onboarding", ())
         .map_err(|e| e.to_string())
 }

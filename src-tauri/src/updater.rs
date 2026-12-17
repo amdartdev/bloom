@@ -238,6 +238,13 @@ async fn install_inner(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "no update available".to_string())?;
 
+    crate::overlay_window::wake_for_event(
+        app,
+        crate::overlay_window::PendingOverlayEvent::AutoUpdateStatus {
+            status: "downloading".into(),
+            progress: Some(0),
+        },
+    );
     let _ = app.emit(
         "auto-update-status",
         serde_json::json!({ "status": "downloading", "progress": 0 }),
@@ -300,6 +307,13 @@ pub async fn run_startup_check(app: AppHandle) {
         crate::utils::get_setting_str(&app, "bloom-auto-update").as_deref() == Some("true");
 
     if auto_update {
+        crate::overlay_window::wake_for_event(
+            &app,
+            crate::overlay_window::PendingOverlayEvent::AutoUpdateStatus {
+                status: "checking".into(),
+                progress: None,
+            },
+        );
         let _ = app.emit(
             "auto-update-status",
             serde_json::json!({ "status": "checking" }),

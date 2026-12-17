@@ -11,6 +11,7 @@ mod dock_extras;
 mod i18n;
 mod jack;
 mod onboarding;
+mod overlay_window;
 mod services;
 mod settings_window;
 mod shelf;
@@ -42,6 +43,36 @@ unsafe extern "system" fn ctrl_handler(ctrl_type: u32) -> BOOL {
         set_native_osd_suppressed(false);
     }
     BOOL(0)
+}
+
+/// Configure lean WebView2 browser flags before the first webview initializes so
+/// every window shares one low-overhead browser environment.
+fn configure_webview2_browser_args() {
+    const LEAN_FLAGS: &[&str] = &[
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,SpareRendererForSitePerProcess",
+        "--disable-background-networking",
+        "--disable-component-update",
+        "--disable-extensions",
+        "--renderer-process-limit=1",
+        "--js-flags=--max-old-space-size=96",
+    ];
+    let existing = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
+    let mut parts: Vec<&str> = existing.split_whitespace().collect();
+    for flag in LEAN_FLAGS {
+        let prefix = flag.split('=').next().unwrap_or(flag);
+        if !parts
+            .iter()
+            .any(|p| p == flag || p.starts_with(&format!("{prefix}=")))
+        {
+            parts.push(flag);
+        }
+    }
+    let merged = parts.join(" ");
+    // SAFETY: Called once at process startup in `main()` before spawning threads
+    // or initializing WebView2.
+    unsafe {
+        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", merged);
+    }
 }
 
 fn main() {
@@ -106,6 +137,7 @@ fn main() {
         }
     }
 
+    configure_webview2_browser_args();
     diagnostics::initialize();
     setup_brightness_worker();
     let app = tauri::Builder::default()
@@ -134,6 +166,9 @@ fn main() {
             set_window_height,
             resize_settings_window,
             hide_overlay,
+            commands::suspend_overlay_webview,
+            overlay_window::take_pending_overlay_event,
+            overlay_window::destroy_idle_overlay,
             set_splash_fullscreen,
             onboarding::get_onboarding_completed,
             onboarding::complete_onboarding,
