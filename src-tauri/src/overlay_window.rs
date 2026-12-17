@@ -87,7 +87,7 @@ fn recreate_overlay(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
 
     let _ = ov_win.set_ignore_cursor_events(true);
-    crate::services::watch_layered_surface(&ov_win);
+    crate::utils::watch_layered_surface(&ov_win);
     crate::services::watch_webview_process(app, &ov_win);
     crate::services::sync_overlays(app);
 

@@ -10,7 +10,7 @@ use crate::services::{
 };
 use crate::state::*;
 use crate::types::{
-    AppInfo, AudioSessionInfo, BrightnessChangeEvent, IntRect, VolumeChangeEvent, WifiStatus,
+    AppInfo, AudioSessionInfo, IntRect, VolumeChangeEvent, WifiStatus,
 };
 use crate::utils::*;
 use std::collections::HashMap;
