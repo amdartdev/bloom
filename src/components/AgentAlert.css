@@ -143,60 +143,39 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-/* A quiet light pass through the glyphs, with a rest between sweeps.
-   Only working states animate; the label's geometry never changes. */
-@supports (color: color-mix(in srgb, white 78%, transparent)) and ((background-clip: text) or (-webkit-background-clip: text)) {
-	.agent-alert.kind-working .agent-activity-status {
-		--agent-shimmer-period: 4.8s;
-		--agent-shimmer-start: 40%;
-		--agent-shimmer-end: 60%;
-		background-image: linear-gradient(110deg,
-			color-mix(in srgb, var(--bloom-text, white) 78%, transparent) var(--agent-shimmer-start),
-			var(--bloom-text, white) 50%,
-			color-mix(in srgb, var(--bloom-text, white) 78%, transparent) var(--agent-shimmer-end));
-		background-size: 250% 100%;
-		background-repeat: no-repeat;
-		background-clip: text;
-		-webkit-background-clip: text;
-		color: transparent;
-		animation: agent-status-shimmer var(--agent-shimmer-period) ease-in-out infinite;
-	}
-	.agent-alert[data-activity="editing"] .agent-activity-status {
-		--agent-shimmer-period: 3.2s;
-		--agent-shimmer-start: 46%;
-		--agent-shimmer-end: 54%;
-	}
-	.agent-alert[data-activity="reading"] .agent-activity-status {
-		--agent-shimmer-period: 4s;
-		--agent-shimmer-start: 44%;
-		--agent-shimmer-end: 56%;
-	}
-	.agent-alert[data-activity="running"] .agent-activity-status {
-		--agent-shimmer-period: 3.8s;
-	}
-	.agent-alert[data-activity="working"] .agent-activity-status,
-	.agent-alert[data-activity="checking"] .agent-activity-status {
-		--agent-shimmer-period: 5.2s;
-	}
-	.agent-session-status.kind-working {
-		color: transparent;
-		background-image: linear-gradient(110deg,
-			color-mix(in srgb, var(--agent-working) 70%, transparent) 40%,
-			var(--bloom-text, white) 50%,
-			color-mix(in srgb, var(--agent-working) 70%, transparent) 60%);
-		background-size: 250% 100%;
-		background-repeat: no-repeat;
-		background-clip: text;
-		-webkit-background-clip: text;
-		animation: agent-status-shimmer 4.8s ease-in-out infinite;
-	}
+/* A quiet opacity pulse while working. Uses compositor-only opacity instead of
+   background-position + background-clip: text so transparent WebView2 windows
+   do not trigger continuous Blink repaints on integrated GPUs. */
+.agent-alert.kind-working .agent-activity-status {
+	--agent-pulse-period: 2.6s;
+	color: var(--bloom-text, white);
+	will-change: opacity;
+	animation: agent-status-pulse var(--agent-pulse-period) ease-in-out infinite;
 }
-@keyframes agent-status-shimmer {
-	0%, 16% {
-		background-position: 100% 0;
+.agent-alert[data-activity="editing"] .agent-activity-status {
+	--agent-pulse-period: 2.0s;
+}
+.agent-alert[data-activity="reading"] .agent-activity-status {
+	--agent-pulse-period: 2.4s;
+}
+.agent-alert[data-activity="running"] .agent-activity-status {
+	--agent-pulse-period: 2.2s;
+}
+.agent-alert[data-activity="working"] .agent-activity-status,
+.agent-alert[data-activity="checking"] .agent-activity-status {
+	--agent-pulse-period: 2.8s;
+}
+.agent-session-status.kind-working {
+	color: var(--agent-working);
+	will-change: opacity;
+	animation: agent-status-pulse 2.6s ease-in-out infinite;
+}
+@keyframes agent-status-pulse {
+	0%, 100% {
+		opacity: 0.62;
 	}
-	66%, 100% {
-		background-position: 0% 0;
+	50% {
+		opacity: 1;
 	}
 }
 .agent-alert.kind-ready .agent-activity-status {

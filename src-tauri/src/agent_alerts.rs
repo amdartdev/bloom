@@ -75,8 +75,10 @@ struct Owner {
 /// Sessions whose agent process is known, keyed by `agent:session`.
 static OWNERS: Mutex<Option<HashMap<String, (AgentAlert, Owner)>>> = Mutex::new(None);
 
-/// Processes that only relay a hook (shells), never the agent itself.
+/// Processes that only relay a hook (shells or Bloom's own `--agent-hook` CLI),
+/// never the agent itself.
 const RELAY_PROCESSES: &[&str] = &[
+    "bloom.exe",
     "powershell.exe",
     "pwsh.exe",
     "cmd.exe",
@@ -595,6 +597,171 @@ fn hook_command(script: &Path, agent: &str) -> Result<String, String> {
     Ok(format!("powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"{path}\" -Agent {agent}"))
 }
 
+fn native_hook_command(exe: &Path, bridge_file: &Path, agent: &str) -> Result<String, String> {
+    let exe_str = exe.to_str().ok_or("Executable path is not UTF-8")?;
+    let bridge_str = bridge_file.to_str().ok_or("Bridge path is not UTF-8")?;
+    for path in [exe_str, bridge_str] {
+        if path
+            .chars()
+            .any(|c| matches!(c, '"' | '$' | '`' | '%' | '\n' | '\r'))
+        {
+            return Err("Your profile path contains characters unsupported by agent hooks".into());
+        }
+    }
+    Ok(format!(
+        "\"{exe_str}\" --agent-hook {agent} \"{bridge_str}\""
+    ))
+}
+
+fn preferred_hook_commands(
+    app: &tauri::AppHandle,
+    agent: &str,
+) -> Result<(String, String), String> {
+    let dir = bridge_dir(app)?;
+    let legacy = hook_command(&dir.join("agent-hook.ps1"), agent)?;
+    let primary = std::env::current_exe()
+        .ok()
+        .and_then(|exe| native_hook_command(&exe, &dir.join("bridge.json"), agent).ok())
+        .unwrap_or_else(|| legacy.clone());
+    Ok((primary, legacy))
+}
+
+fn map_hook_event(agent: &str, event: &Value) -> Option<(&'static str, Option<&'static str>)> {
+    let name = event.get("hook_event_name").and_then(Value::as_str)?;
+    match name {
+        "Stop" => Some(("ready", None)),
+        "PermissionRequest" => {
+            if agent == "codex" {
+                Some(("working", Some("working")))
+            } else {
+                Some(("attention", None))
+            }
+        }
+        "Notification" => {
+            let ntype = event.get("notification_type").and_then(Value::as_str);
+            if matches!(ntype, Some("permission_prompt" | "elicitation_dialog")) {
+                Some(("attention", None))
+            } else {
+                None
+            }
+        }
+        "StopFailure" => Some(("error", None)),
+        "UserPromptSubmit" => Some(("working", Some("thinking"))),
+        "PreToolUse" => {
+            let tool = event.get("tool_name").and_then(Value::as_str).unwrap_or("");
+            let activity = match tool {
+                "Edit" | "Write" | "apply_patch" | "edit" | "write" => "editing",
+                "Read" | "Glob" | "Grep" | "read_file" | "list_dir" | "search" | "read" => {
+                    "reading"
+                }
+                "Bash" | "PowerShell" | "exec_command" | "bash" => "running",
+                _ => "thinking",
+            };
+            Some(("working", Some(activity)))
+        }
+        "PostToolUse" => Some(("working", Some("thinking"))),
+        "PostToolUseFailure" => {
+            if event
+                .get("is_interrupt")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
+                Some(("stopped", None))
+            } else {
+                Some(("working", Some("thinking")))
+            }
+        }
+        "Interrupt" | "SessionEnd" => Some(("stopped", None)),
+        _ => None,
+    }
+}
+
+/// Fast-path CLI handler for `bloom.exe --agent-hook <claude|codex> <bridge.json>`.
+/// Runs before Tauri/WebView2 startup so agent tool hooks finish in ~3 ms / ~2 MB
+/// instead of spawning a full `powershell.exe` CLR process per tool call.
+pub fn try_run_hook_cli() -> bool {
+    let mut args = std::env::args_os();
+    if args.nth(1).as_deref() != Some(std::ffi::OsStr::new("--agent-hook")) {
+        return false;
+    }
+    let Some(agent_os) = args.next() else {
+        let _ = std::io::stdout().write_all(b"{}");
+        return true;
+    };
+    let agent = agent_os.to_string_lossy().to_string();
+    let bridge_path = args.next().map(PathBuf::from);
+    let _ = run_hook_cli_inner(&agent, bridge_path.as_deref());
+    let _ = std::io::stdout().write_all(b"{}");
+    let _ = std::io::stdout().flush();
+    true
+}
+
+fn run_hook_cli_inner(agent: &str, bridge_path: Option<&Path>) -> Option<()> {
+    if !matches!(agent, "claude" | "codex") {
+        return None;
+    }
+    let started_at = process_started(std::process::id());
+    let mut stdin_buf = Vec::new();
+    std::io::stdin()
+        .take(256 * 1024)
+        .read_to_end(&mut stdin_buf)
+        .ok()?;
+    let event: Value = serde_json::from_slice(&stdin_buf).ok()?;
+    let (kind, activity) = map_hook_event(agent, &event)?;
+
+    let session = event
+        .get("session_id")
+        .or_else(|| event.get("thread_id"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?;
+    let cwd = event.get("cwd").and_then(Value::as_str).unwrap_or("");
+    let project = cwd
+        .trim_end_matches(['\\', '/'])
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or("");
+
+    let bridge_file = bridge_path.map(PathBuf::from).or_else(|| {
+        std::env::var_os("APPDATA").map(|dir| {
+            PathBuf::from(dir)
+                .join("com.sehaz.bloom")
+                .join("agent-bridge")
+                .join("bridge.json")
+        })
+    })?;
+    let bridge: Value = serde_json::from_slice(&std::fs::read(bridge_file).ok()?).ok()?;
+    let port = bridge.get("port").and_then(Value::as_u64)? as u16;
+    let token = bridge.get("token").and_then(Value::as_str)?;
+
+    let mut payload = json!({
+        "agent": agent,
+        "session": session,
+        "project": project,
+        "kind": kind,
+    });
+    if let Some(act) = activity {
+        payload["activity"] = json!(act);
+    }
+    if let Some(at) = started_at {
+        payload["at"] = json!(at);
+    }
+    let body = serde_json::to_vec(&payload).ok()?;
+
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(500)).ok()?;
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(1000)));
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(1000)));
+    let header = format!(
+        "POST /agent-alert HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(header.as_bytes()).ok()?;
+    stream.write_all(&body).ok()?;
+    let mut sink = [0u8; 128];
+    let _ = stream.read(&mut sink);
+    Some(())
+}
+
 #[derive(Serialize)]
 pub struct IntegrationStatus {
     agent: String,
@@ -631,12 +798,17 @@ pub fn agent_alert_status(
             let installed = current_v1 || legacy || current_v2;
             (installed, installed && !(current_v1 && current_v2))
         } else {
-            let command = hook_command(&bridge_dir(&app)?.join("agent-hook.ps1"), agent)?;
+            let (command, legacy_command) = preferred_hook_commands(&app, agent)?;
             let config = serde_json::from_str::<Value>(&content).unwrap_or(Value::Null);
-            let installed = has_hook(&config, "Stop", &command);
-            let complete = hook_events(agent)
-                .iter()
-                .all(|event| has_current_hook(&config, event, &command, agent));
+            let installed_native = has_hook(&config, "Stop", &command);
+            let installed_legacy =
+                legacy_command != command && has_hook(&config, "Stop", &legacy_command);
+            let installed = installed_native || installed_legacy;
+            let complete = installed_native
+                && !installed_legacy
+                && hook_events(agent)
+                    .iter()
+                    .all(|event| has_current_hook(&config, event, &command, agent));
             (installed, installed && !complete)
         };
         integrations.push(IntegrationStatus {
@@ -667,7 +839,7 @@ pub async fn configure_agent_alert(
         clear_agent_verification(&app, &state, &agent);
         return Ok(());
     }
-    let command = hook_command(&bridge_dir(&app)?.join("agent-hook.ps1"), &agent)?;
+    let (command, legacy_command) = preferred_hook_commands(&app, &agent)?;
     let original = match std::fs::read(&path) {
         Ok(bytes) => Some(bytes),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -681,6 +853,9 @@ pub async fn configure_agent_alert(
             .map_err(|e| format!("Cannot read {}: {e}", path.display()))?,
         None => json!({}),
     };
+    if legacy_command != command {
+        merge_hooks(&mut config, &legacy_command, &agent, false)?;
+    }
     merge_hooks(&mut config, &command, &agent, install)?;
     if let Some(bytes) = original {
         // One pre-install backup. Never replace an existing backup.
@@ -816,21 +991,32 @@ fn receive(
                 })
             });
             if !stale {
-                let mut owner = None;
-                if alert.kind != "resolved" && alert.kind != "stopped" {
-                    match connection_origin(stream) {
-                        Origin::Agent(agent) => owner = Some(agent),
-                        // A late hook from an agent that already exited: clear
-                        // its session instead of bringing it back.
-                        Origin::Ended => {
-                            alert.kind = "stopped".into();
-                            alert.activity = None;
+                let session_key = format!("{}:{}", alert.agent, alert.session);
+                let already_tracked = alert.kind != "resolved"
+                    && alert.kind != "stopped"
+                    && OWNERS.lock().ok().is_some_and(|owners| {
+                        owners
+                            .as_ref()
+                            .and_then(|map| map.get(&session_key))
+                            .is_some_and(|(_, owner)| process_alive(*owner))
+                    });
+                if !already_tracked {
+                    let mut owner = None;
+                    if alert.kind != "resolved" && alert.kind != "stopped" {
+                        match connection_origin(stream) {
+                            Origin::Agent(agent) => owner = Some(agent),
+                            // A late hook from an agent that already exited: clear
+                            // its session instead of bringing it back.
+                            Origin::Ended => {
+                                alert.kind = "stopped".into();
+                                alert.activity = None;
+                            }
+                            Origin::Unknown => {}
                         }
-                        Origin::Unknown => {}
                     }
-                }
-                if let Ok(mut owners) = OWNERS.lock() {
-                    track_owner(owners.get_or_insert_with(HashMap::new), &alert, owner);
+                    if let Ok(mut owners) = OWNERS.lock() {
+                        track_owner(owners.get_or_insert_with(HashMap::new), &alert, owner);
+                    }
                 }
             }
             let key = format!(

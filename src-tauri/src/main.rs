@@ -77,6 +77,9 @@ fn configure_webview2_browser_args() {
 }
 
 fn main() {
+    if agent_alerts::try_run_hook_cli() {
+        return;
+    }
     let mut args = std::env::args_os();
     if args.nth(1).as_deref() == Some(std::ffi::OsStr::new("--taskbar-watchdog")) {
         if let (Some(pid), Some(marker)) = (args.next(), args.next()) {
