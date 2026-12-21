@@ -116,6 +116,8 @@
 			"peekDelay": "Peek Delay",
 			"peekInstant": "Reveal instantly on top-edge contact",
 			"peekDelayed": "Rest on the top edge for {{ms}}ms to reveal",
+			"suppressOverlays": "Hide Edge Overlays from Notch",
+			"suppressOverlaysDesc": "Don't show the side volume or brightness overlays when adjusting them in the notch",
 			"calendar": "Calendar & Timer",
 			"calendarDesc": "Enable productivity split-view",
 			"timerSound": "Timer Sound",

@@ -78,6 +78,9 @@ export function useSettings() {
 	const [notchDefaultPanel, setNotchDefaultPanel] = useState<NotchPanelChoice>(() =>
 		asPanelChoice(localStorage.getItem("bloom-notch-default-panel"))
 	);
+	const [notchSuppressOverlays, setNotchSuppressOverlays] = useState(
+		() => localStorage.getItem("bloom-notch-suppress-overlays") !== "false"
+	);
 	const [musicCompactNotch, setMusicCompactNotch] = useState(true);
 	const [shelfPersist, setShelfPersist] = useState(
 		() => localStorage.getItem("bloom-shelf-persist") === "true"
@@ -253,6 +256,7 @@ export function useSettings() {
 				readBool
 			);
 			apply(getVal("bloom-notch-default-panel"), setNotchDefaultPanel, asPanelChoice);
+			apply(getVal("bloom-notch-suppress-overlays"), setNotchSuppressOverlays, readBool);
 			apply(getVal("bloom-music-compact-notch"), setMusicCompactNotch, readBool);
 			apply(getVal("bloom-shelf-persist"), setShelfPersist, readBool);
 			apply(getVal("bloom-volume-overlay-enabled"), setVolumeOverlayEnabled, readBool);
@@ -446,6 +450,7 @@ export function useSettings() {
 		"bloom-music-mode-enabled": setMusicModeEnabled,
 		"bloom-notch-remember-panel": setNotchRememberPanel,
 		"bloom-notch-default-panel": (v: unknown) => setNotchDefaultPanel(asPanelChoice(v)),
+		"bloom-notch-suppress-overlays": setNotchSuppressOverlays,
 		"bloom-music-compact-notch": setMusicCompactNotch,
 		"bloom-media-ambience-enabled": setMediaAmbienceEnabled,
 		"bloom-media-compact-glow-enabled": setMediaCompactGlowEnabled,
@@ -668,6 +673,12 @@ export function useSettings() {
 	const changeNotchDefaultPanel = (panel: NotchPanelChoice) => {
 		setNotchDefaultPanel(panel);
 		saveSetting("bloom-notch-default-panel", panel);
+	};
+
+	const toggleNotchSuppressOverlays = () => {
+		const next = !notchSuppressOverlays;
+		setNotchSuppressOverlays(next);
+		saveSetting("bloom-notch-suppress-overlays", String(next));
 	};
 
 	const toggleMusicCompactNotch = () => {
@@ -1126,6 +1137,8 @@ export function useSettings() {
 		toggleNotchRememberPanel,
 		notchDefaultPanel,
 		changeNotchDefaultPanel,
+		notchSuppressOverlays,
+		toggleNotchSuppressOverlays,
 		musicCompactNotch,
 		toggleMusicCompactNotch,
 		shelfPersist,

@@ -157,6 +157,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.notch.peekDelay` | Peek Delay |
 | `settings.notch.peekInstant` | Reveal instantly on top-edge contact |
 | `settings.notch.peekDelayed` | Rest on the top edge for {{ms}}ms to reveal |
+| `settings.notch.suppressOverlays` | Hide Edge Overlays from Notch |
+| `settings.notch.suppressOverlaysDesc` | Don't show the side volume or brightness overlays when adjusting them in the notch |
 | `settings.notch.calendar` | Calendar &amp; Timer |
 | `settings.notch.calendarDesc` | Enable productivity split-view |
 | `settings.notch.timerSound` | Timer Sound |

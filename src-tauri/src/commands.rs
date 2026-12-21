@@ -9,9 +9,7 @@ use crate::services::{
     unregister_appbar_native,
 };
 use crate::state::*;
-use crate::types::{
-    AppInfo, AudioSessionInfo, IntRect, VolumeChangeEvent, WifiStatus,
-};
+use crate::types::{AppInfo, AudioSessionInfo, IntRect, VolumeChangeEvent, WifiStatus};
 use crate::utils::*;
 use std::collections::HashMap;
 
@@ -2944,7 +2942,14 @@ pub fn open_media_source_app() {
 }
 
 #[tauri::command]
-pub fn set_volume(volume: f32) {
+pub fn set_volume(app: AppHandle, volume: f32, suppress_overlay: Option<bool>) {
+    let suppress_enabled = crate::utils::get_setting_str(&app, "bloom-notch-suppress-overlays")
+        .as_deref()
+        != Some("false");
+    if suppress_overlay.unwrap_or(false) && suppress_enabled {
+        crate::state::SUPPRESS_VOLUME_OVERLAY_UNTIL_MS
+            .store(crate::utils::get_now_ms() + 1500, Ordering::Relaxed);
+    }
     if let Some(sender) = COMMAND_SENDER.get() {
         let _ = sender.send(crate::types::SystemCommand::SetVolume(volume));
     }
@@ -3683,11 +3688,22 @@ pub fn open_airplane_mode_settings() {
 }
 
 #[tauri::command]
-pub fn set_brightness(app: AppHandle, brightness: u32) {
+pub fn set_brightness(app: AppHandle, brightness: u32, suppress_overlay: Option<bool>) {
     let val = brightness.min(100);
     crate::state::CURRENT_BRIGHTNESS.store(val, Ordering::Relaxed);
     crate::state::LAST_BRIGHTNESS_CHANGE.store(crate::utils::get_now_ms(), Ordering::Relaxed);
-    crate::overlay_window::emit_brightness_change(&app, val);
+    let suppress_enabled = crate::utils::get_setting_str(&app, "bloom-notch-suppress-overlays")
+        .as_deref()
+        != Some("false");
+    if suppress_overlay.unwrap_or(false) && suppress_enabled {
+        let _ = app.emit_to(
+            "main",
+            "brightness-change",
+            crate::types::BrightnessChangeEvent { brightness: val },
+        );
+    } else {
+        crate::overlay_window::emit_brightness_change(&app, val);
+    }
     if let Some(tx) = crate::state::BRIGHTNESS_SENDER.get() {
         let _ = tx.send(val);
     }

@@ -1097,11 +1097,25 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                             last_muted = is_muted;
                             crate::state::CURRENT_VOLUME
                                 .store((vol * 100.0) as u32, Ordering::Relaxed);
-                            crate::overlay_window::emit_volume_change(
-                                &handle_system,
-                                vol,
-                                is_muted,
-                            );
+                            let suppress_overlay = get_now_ms()
+                                < crate::state::SUPPRESS_VOLUME_OVERLAY_UNTIL_MS
+                                    .load(Ordering::Relaxed);
+                            if suppress_overlay {
+                                let _ = handle_system.emit_to(
+                                    "main",
+                                    "volume-change",
+                                    VolumeChangeEvent {
+                                        volume: vol,
+                                        is_muted,
+                                    },
+                                );
+                            } else {
+                                crate::overlay_window::emit_volume_change(
+                                    &handle_system,
+                                    vol,
+                                    is_muted,
+                                );
+                            }
                             hide_osd("bloom-volume-overlay-enabled");
                         }
                     }
