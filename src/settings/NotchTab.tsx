@@ -49,6 +49,8 @@ interface NotchTabProps {
 	toggleNotchRememberPanel: () => void;
 	notchDefaultPanel: NotchPanelChoice;
 	changeNotchDefaultPanel: (panel: NotchPanelChoice) => void;
+	notchSuppressOverlays: boolean;
+	toggleNotchSuppressOverlays: () => void;
 	timerSoundEnabled: boolean;
 	toggleTimerSound: () => void;
 	musicModeEnabled: boolean;
@@ -103,6 +105,8 @@ export function NotchTab({
 	toggleNotchRememberPanel,
 	notchDefaultPanel,
 	changeNotchDefaultPanel,
+	notchSuppressOverlays,
+	toggleNotchSuppressOverlays,
 	timerSoundEnabled,
 	toggleTimerSound,
 	musicModeEnabled,
@@ -189,6 +193,21 @@ export function NotchTab({
 						/>
 					</SettingRow>
 				)}
+
+				<SettingRow
+					icon={SlidersHorizontal}
+					label={t("settings.notch.suppressOverlays")}
+					desc={t("settings.notch.suppressOverlaysDesc")}
+				>
+					<label className="toggle-switch">
+						<input
+							type="checkbox"
+							checked={notchSuppressOverlays}
+							onChange={toggleNotchSuppressOverlays}
+						/>
+						<span className="slider"></span>
+					</label>
+				</SettingRow>
 			</div>
 
 			<div className="setting-group-label">{t("ui.notchTab.panels")}</div>

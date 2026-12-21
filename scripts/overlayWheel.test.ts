@@ -144,4 +144,38 @@ describe("overlayWheel", () => {
 			direction: "left"
 		});
 	});
+
+	test("supports horizontal trackpad adjustment for horizontal notch sliders", () => {
+		const ctrl = createOverlayWheelController({
+			trackpadFullRangePx: 200,
+			allowHorizontalAdjust: true,
+			gestureIdleResetMs: 250
+		});
+
+		// Moving two fingers right (negative deltaX) increases smoothly by 1% steps
+		expect(ctrl.handleWheel(wheel({ deltaX: -1, deltaY: 0 }), 1000)).toBeNull();
+		expect(ctrl.handleWheel(wheel({ deltaX: -1, deltaY: 0 }), 1016)).toEqual({
+			kind: "adjust",
+			deltaPercent: 1,
+			source: "trackpad"
+		});
+
+		// Moving two fingers left (positive deltaX) resets residual and decreases
+		expect(ctrl.handleWheel(wheel({ deltaX: 1, deltaY: 0 }), 1032)).toBeNull();
+		expect(ctrl.handleWheel(wheel({ deltaX: 1, deltaY: 0 }), 1048)).toEqual({
+			kind: "adjust",
+			deltaPercent: -1,
+			source: "trackpad"
+		});
+
+		// Discrete vertical mouse wheel detents still step cleanly by 5%
+		expect(ctrl.handleWheel(wheel({ deltaY: -100 }), 1100)).toEqual({
+			kind: "adjust",
+			deltaPercent: 5,
+			source: "wheel"
+		});
+
+		// Pinch-to-zoom remains ignored
+		expect(ctrl.handleWheel(wheel({ deltaX: -20, ctrlKey: true }), 1120)).toBeNull();
+	});
 });

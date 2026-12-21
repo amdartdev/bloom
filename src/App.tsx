@@ -25,6 +25,7 @@ import { useWeather } from "./hooks/useWeather";
 import { useSettingsSync } from "./hooks/useSettingsSync";
 import { t, tCount, resolveLanguage, setLocale, useTranslation, getLocale } from "./i18n";
 import { useTrailingThrottle } from "./hooks/useTrailingThrottle";
+import { useWheelSlider } from "./hooks/useWheelSlider";
 import { useAnnouncement } from "./hooks/useAnnouncement";
 import { useAgentAlerts } from "./hooks/useAgentAlerts";
 import { AgentAlert, AgentLogo } from "./components/AgentAlert";
@@ -1146,6 +1147,11 @@ function App() {
 	const [defaultPanel, setDefaultPanel] = useState<NotchPanel>(
 		() => asNotchPanel(localStorage.getItem("bloom-notch-default-panel")) ?? "calendar"
 	);
+	const [notchSuppressOverlays, setNotchSuppressOverlays] = useState(
+		() => localStorage.getItem("bloom-notch-suppress-overlays") !== "false"
+	);
+	const notchSuppressOverlaysRef = useRef(notchSuppressOverlays);
+	notchSuppressOverlaysRef.current = notchSuppressOverlays;
 	// The panel the open notch was last left on. Opening the notch returns to it,
 	// across restarts too (bloom-notch-last-panel).
 	const [lastPanel, setLastPanel] = useState<NotchPanel | null>(() =>
@@ -1221,6 +1227,7 @@ function App() {
 						"false"
 				);
 				setDefaultPanel(asNotchPanel(getVal("bloom-notch-default-panel")) ?? "calendar");
+				setNotchSuppressOverlays(getVal("bloom-notch-suppress-overlays", "true") !== "false");
 				setShelfPersist(getVal("bloom-shelf-persist", "false") === "true");
 				setSettingsMusicCompactNotch(getVal("bloom-music-compact-notch", "true") !== "false");
 				setLastPanel(asNotchPanel(getVal("bloom-notch-last-panel")));
@@ -1337,6 +1344,7 @@ function App() {
 			"bloom-music-mode-enabled": setSettingsMusicModeEnabled,
 			"bloom-notch-remember-panel": setRememberPanelEnabled,
 			"bloom-notch-default-panel": (v: unknown) => setDefaultPanel(asNotchPanel(v) ?? "calendar"),
+			"bloom-notch-suppress-overlays": setNotchSuppressOverlays,
 			"bloom-shelf-persist": setShelfPersist,
 			"bloom-music-compact-notch": setSettingsMusicCompactNotch,
 			"bloom-notch-last-panel": (v: unknown) => setLastPanel(asNotchPanel(v)),
@@ -1973,7 +1981,10 @@ function App() {
 			target.closest(".calendar-container") ||
 			target.closest(".timer-column") ||
 			target.closest(".shelf-content") ||
-			target.closest(".qp-list")
+			target.closest(".qp-list") ||
+			target.closest(".cc-classic-slider-row") ||
+			target.closest(".volume-slider-container") ||
+			target.closest(".cmp-volume-row")
 		) {
 			return;
 		}
@@ -2790,7 +2801,10 @@ function App() {
 	}, [skipNext, nextFront, nextBack]);
 
 	const sendVolume = useTrailingThrottle((newVol: number) => {
-		invoke("set_volume", { volume: newVol }).catch(() => {});
+		invoke("set_volume", {
+			volume: newVol,
+			suppressOverlay: notchSuppressOverlaysRef.current
+		}).catch(() => {});
 	}, 50);
 
 	const handleVolumeChange = useCallback(
@@ -2932,7 +2946,10 @@ function App() {
 
 	// Brightness change with throttling
 	const sendBrightness = useTrailingThrottle((newVal: number) => {
-		invoke("set_brightness", { brightness: newVal }).catch(() => {});
+		invoke("set_brightness", {
+			brightness: newVal,
+			suppressOverlay: notchSuppressOverlaysRef.current
+		}).catch(() => {});
 	}, 50);
 
 	const handleBrightnessChange = useCallback(
@@ -2946,6 +2963,28 @@ function App() {
 	const toggleBrightnessLevel = () => {
 		handleBrightnessChange(currentBrightness > 0 ? 0 : previousBrightness.current);
 	};
+
+	const musicVolumeWheelRef = useWheelSlider({
+		value: displayVolume,
+		min: 0,
+		max: 1,
+		step: 0.01,
+		onChange: handleVolumeChange
+	});
+	const ccVolumeWheelRef = useWheelSlider({
+		value: displayVolume,
+		min: 0,
+		max: 1,
+		step: 0.01,
+		onChange: handleVolumeChange
+	});
+	const ccBrightnessWheelRef = useWheelSlider({
+		value: currentBrightness,
+		min: 0,
+		max: 100,
+		step: 1,
+		onChange: handleBrightnessChange
+	});
 
 	// Open system tray (unhide taskbar and invoke Win+B)
 	const openSystemTray = useCallback(async (e: React.MouseEvent) => {
@@ -3695,7 +3734,7 @@ function App() {
 															</motion.button>
 														</div>
 
-														<div className="volume-slider-container">
+														<div ref={musicVolumeWheelRef} className="volume-slider-container">
 															<VolumeLowIcon size={12} style={{ opacity: 0.5 }} />
 															<div className="slider-track-premium">
 																<input
@@ -4293,7 +4332,7 @@ function App() {
 											{/* Classic Sliders Area */}
 											<div className="cc-classic-sliders-area">
 												{/* Volume Slider */}
-												<div className="cc-classic-slider-row">
+												<div ref={ccVolumeWheelRef} className="cc-classic-slider-row">
 													<div className="cc-classic-slider-label">
 														<button
 															type="button"
@@ -4339,7 +4378,7 @@ function App() {
 												</div>
 
 												{/* Brightness Slider */}
-												<div className="cc-classic-slider-row">
+												<div ref={ccBrightnessWheelRef} className="cc-classic-slider-row">
 													<div className="cc-classic-slider-label">
 														<button
 															type="button"

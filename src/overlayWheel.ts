@@ -31,6 +31,8 @@ export interface OverlayWheelOptions {
 	gestureIdleResetMs?: number;
 	/** Enable horizontal swipe detection (e.g. expanding/collapsing the volume mixer). */
 	enableHorizontalSwipe?: boolean;
+	/** Allow horizontal two-finger trackpad scroll to adjust horizontal sliders. */
+	allowHorizontalAdjust?: boolean;
 }
 
 const DOM_DELTA_PIXEL = 0;
@@ -92,6 +94,7 @@ export function createOverlayWheelController(
 	const horizontalSwipeCooldownMs = options.horizontalSwipeCooldownMs ?? 350;
 	const gestureIdleResetMs = options.gestureIdleResetMs ?? 250;
 	const enableHorizontalSwipe = options.enableHorizontalSwipe ?? false;
+	const allowHorizontalAdjust = options.allowHorizontalAdjust ?? false;
 
 	let verticalResidual = 0;
 	let horizontalResidual = 0;
@@ -135,9 +138,31 @@ export function createOverlayWheelController(
 			};
 		}
 
-		// 2. Trackpad horizontal two-finger swipe (strictly horizontal-dominant)
+		// 2. Trackpad horizontal two-finger gesture
 		const absX = Math.abs(event.deltaX);
 		const absY = Math.abs(event.deltaY);
+		if (allowHorizontalAdjust && event.deltaMode === DOM_DELTA_PIXEL && absX > absY) {
+			verticalResidual = 0;
+			// On Windows Precision Touchpads with default scrolling, moving two fingers
+			// right emits negative deltaX (matching upward scroll's negative deltaY).
+			const rawDeltaPercent = (-event.deltaX / trackpadFullRangePx) * 100;
+			if (
+				horizontalResidual !== 0 &&
+				Math.sign(horizontalResidual) !== Math.sign(rawDeltaPercent)
+			) {
+				horizontalResidual = 0;
+			}
+			horizontalResidual += rawDeltaPercent;
+			const wholePercent = Math.trunc(horizontalResidual);
+			if (wholePercent === 0) return null;
+			horizontalResidual -= wholePercent;
+			return {
+				kind: "adjust",
+				deltaPercent: wholePercent,
+				source: "trackpad"
+			};
+		}
+
 		if (event.deltaMode === DOM_DELTA_PIXEL && absX > absY * 1.5) {
 			verticalResidual = 0;
 			if (!enableHorizontalSwipe) return null;

@@ -14,6 +14,7 @@ import {
 	VolumeHighIcon
 } from "./icons";
 import { t, useTranslation } from "./i18n";
+import { useWheelSlider } from "./hooks/useWheelSlider";
 
 interface MediaInfo {
 	title: string;
@@ -130,6 +131,13 @@ export function CompactMediaPlayer({
 }: CompactMediaPlayerProps) {
 	useTranslation();
 	const seekRef = useRef<HTMLInputElement>(null);
+	const volumeWheelRef = useWheelSlider({
+		value: volume,
+		min: 0,
+		max: 1,
+		step: 0.01,
+		onChange: onVolumeChange
+	});
 
 	const positionMs = mediaInfo.position_ms ?? 0;
 	const durationMs = mediaInfo.duration_ms ?? 0;
@@ -360,7 +368,7 @@ export function CompactMediaPlayer({
 						exit={{ height: 0, opacity: 0 }}
 						transition={{ type: "spring", stiffness: 500, damping: 30 }}
 					>
-						<div className="cmp-volume-row">
+						<div ref={volumeWheelRef} className="cmp-volume-row">
 							<VolumeLowIcon size={12} style={{ opacity: 0.5, flexShrink: 0 }} />
 							<div className="cmp-volume-track">
 								<div className="cmp-volume-fill" style={{ width: `${volume * 100}%` }} />
