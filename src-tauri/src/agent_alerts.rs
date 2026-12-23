@@ -608,6 +608,21 @@ fn native_hook_command(exe: &Path, bridge_file: &Path, agent: &str) -> Result<St
             return Err("Your profile path contains characters unsupported by agent hooks".into());
         }
     }
+    // Keep the unquoted agent name at the end so `cmd.exe /C` never sees a
+    // string that both starts and ends with `"` (which makes cmd strip the
+    // outer quotes and break paths with spaces like `C:\Program Files\...`).
+    Ok(format!(
+        "\"{exe_str}\" --agent-hook-bridge \"{bridge_str}\" {agent}"
+    ))
+}
+
+fn legacy_native_hook_command(
+    exe: &Path,
+    bridge_file: &Path,
+    agent: &str,
+) -> Result<String, String> {
+    let exe_str = exe.to_str().ok_or("Executable path is not UTF-8")?;
+    let bridge_str = bridge_file.to_str().ok_or("Bridge path is not UTF-8")?;
     Ok(format!(
         "\"{exe_str}\" --agent-hook {agent} \"{bridge_str}\""
     ))
@@ -616,13 +631,27 @@ fn native_hook_command(exe: &Path, bridge_file: &Path, agent: &str) -> Result<St
 fn preferred_hook_commands(
     app: &tauri::AppHandle,
     agent: &str,
-) -> Result<(String, String), String> {
+) -> Result<(String, Vec<String>), String> {
     let dir = bridge_dir(app)?;
-    let legacy = hook_command(&dir.join("agent-hook.ps1"), agent)?;
-    let primary = std::env::current_exe()
-        .ok()
-        .and_then(|exe| native_hook_command(&exe, &dir.join("bridge.json"), agent).ok())
-        .unwrap_or_else(|| legacy.clone());
+    let bridge = dir.join("bridge.json");
+    let legacy_ps = hook_command(&dir.join("agent-hook.ps1"), agent)?;
+    let exe = std::env::current_exe().ok();
+    let primary = exe
+        .as_deref()
+        .and_then(|e| native_hook_command(e, &bridge, agent).ok())
+        .unwrap_or_else(|| legacy_ps.clone());
+    let mut legacy = Vec::new();
+    if legacy_ps != primary {
+        legacy.push(legacy_ps);
+    }
+    if let Some(old_native) = exe
+        .as_deref()
+        .and_then(|e| legacy_native_hook_command(e, &bridge, agent).ok())
+    {
+        if old_native != primary {
+            legacy.push(old_native);
+        }
+    }
     Ok((primary, legacy))
 }
 
@@ -676,21 +705,29 @@ fn map_hook_event(agent: &str, event: &Value) -> Option<(&'static str, Option<&'
     }
 }
 
-/// Fast-path CLI handler for `bloom.exe --agent-hook <claude|codex> <bridge.json>`.
+/// Fast-path CLI handler for `bloom.exe --agent-hook-bridge <bridge.json> <claude|codex>`
+/// (and legacy `bloom.exe --agent-hook <claude|codex> [bridge.json]`).
 /// Runs before Tauri/WebView2 startup so agent tool hooks finish in ~3 ms / ~2 MB
 /// instead of spawning a full `powershell.exe` CLR process per tool call.
 pub fn try_run_hook_cli() -> bool {
     let mut args = std::env::args_os();
-    if args.nth(1).as_deref() != Some(std::ffi::OsStr::new("--agent-hook")) {
-        return false;
-    }
-    let Some(agent_os) = args.next() else {
-        let _ = std::io::stdout().write_all(b"{}");
-        return true;
+    let flag = args.nth(1);
+    let (agent, bridge_path) = match flag.as_deref().and_then(|s| s.to_str()) {
+        Some("--agent-hook-bridge") => {
+            let bridge = args.next().map(PathBuf::from);
+            let agent = args.next().map(|a| a.to_string_lossy().to_string());
+            (agent, bridge)
+        }
+        Some("--agent-hook") => {
+            let agent = args.next().map(|a| a.to_string_lossy().to_string());
+            let bridge = args.next().map(PathBuf::from);
+            (agent, bridge)
+        }
+        _ => return false,
     };
-    let agent = agent_os.to_string_lossy().to_string();
-    let bridge_path = args.next().map(PathBuf::from);
-    let _ = run_hook_cli_inner(&agent, bridge_path.as_deref());
+    if let Some(agent) = agent {
+        let _ = run_hook_cli_inner(&agent, bridge_path.as_deref());
+    }
     let _ = std::io::stdout().write_all(b"{}");
     let _ = std::io::stdout().flush();
     true
@@ -725,7 +762,7 @@ fn run_hook_cli_inner(agent: &str, bridge_path: Option<&Path>) -> Option<()> {
         std::env::var_os("APPDATA").map(|dir| {
             PathBuf::from(dir)
                 .join("com.sehaz.bloom")
-                .join("agent-bridge")
+                .join("agents")
                 .join("bridge.json")
         })
     })?;
@@ -798,11 +835,12 @@ pub fn agent_alert_status(
             let installed = current_v1 || legacy || current_v2;
             (installed, installed && !(current_v1 && current_v2))
         } else {
-            let (command, legacy_command) = preferred_hook_commands(&app, agent)?;
+            let (command, legacy_commands) = preferred_hook_commands(&app, agent)?;
             let config = serde_json::from_str::<Value>(&content).unwrap_or(Value::Null);
             let installed_native = has_hook(&config, "Stop", &command);
-            let installed_legacy =
-                legacy_command != command && has_hook(&config, "Stop", &legacy_command);
+            let installed_legacy = legacy_commands
+                .iter()
+                .any(|legacy| has_hook(&config, "Stop", legacy));
             let installed = installed_native || installed_legacy;
             let complete = installed_native
                 && !installed_legacy
@@ -839,7 +877,7 @@ pub async fn configure_agent_alert(
         clear_agent_verification(&app, &state, &agent);
         return Ok(());
     }
-    let (command, legacy_command) = preferred_hook_commands(&app, &agent)?;
+    let (command, legacy_commands) = preferred_hook_commands(&app, &agent)?;
     let original = match std::fs::read(&path) {
         Ok(bytes) => Some(bytes),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -853,8 +891,8 @@ pub async fn configure_agent_alert(
             .map_err(|e| format!("Cannot read {}: {e}", path.display()))?,
         None => json!({}),
     };
-    if legacy_command != command {
-        merge_hooks(&mut config, &legacy_command, &agent, false)?;
+    for legacy_command in &legacy_commands {
+        merge_hooks(&mut config, legacy_command, &agent, false)?;
     }
     merge_hooks(&mut config, &command, &agent, install)?;
     if let Some(bytes) = original {
