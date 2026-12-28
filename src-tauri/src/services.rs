@@ -3194,6 +3194,25 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
             let at_left_edge =
                 cursor.x <= (mon_x + 8) && cursor.y >= mon_y && cursor.y <= (mon_y + mon_h);
 
+            // Require a brief dwell on the edge before opening so grazing the
+            // screen border does not randomly pop up the volume overlay.
+            let left_edge_armed = if at_left_edge {
+                if MH_LAST_LEFT_EDGE_HOVER.load(Ordering::Relaxed) != 0 {
+                    true
+                } else {
+                    let entered = MH_LEFT_EDGE_ENTER_MS.load(Ordering::Relaxed);
+                    if entered == 0 {
+                        MH_LEFT_EDGE_ENTER_MS.store(now, Ordering::Relaxed);
+                        false
+                    } else {
+                        now - entered >= OVERLAY_EDGE_DWELL_MS
+                    }
+                }
+            } else {
+                MH_LEFT_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
+                false
+            };
+
             // The collapsed card extends past the 8px edge band, so once the
             // edge hover is established, keep it alive while the cursor is
             // over the card too (otherwise pausing on the mixer button lets
@@ -3221,7 +3240,7 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
                             && cursor.y <= ny + nh
                     });
 
-            if at_left_edge || in_mixer || over_card {
+            if left_edge_armed || in_mixer || over_card {
                 MH_LEFT_EXPIRY_MS.store(now + 500, Ordering::Relaxed);
             }
 
@@ -3229,14 +3248,15 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
             let prev = MH_LAST_LEFT_EDGE_HOVER.load(Ordering::Relaxed);
             let new_val = if final_left_hover { 1 } else { 0 };
             if prev != new_val {
-                crate::overlay_window::emit_volume_edge_hover(app_handle, final_left_hover);
                 MH_LAST_LEFT_EDGE_HOVER.store(new_val, Ordering::Relaxed);
+                crate::overlay_window::emit_volume_edge_hover(app_handle, final_left_hover);
             }
         } else {
+            MH_LEFT_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
             let prev = MH_LAST_LEFT_EDGE_HOVER.load(Ordering::Relaxed);
             if prev != 0 {
-                let _ = app_handle.emit("volume-edge-hover", false);
                 MH_LAST_LEFT_EDGE_HOVER.store(0, Ordering::Relaxed);
+                crate::overlay_window::emit_volume_edge_hover(app_handle, false);
             }
         }
 
@@ -3244,6 +3264,23 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
         if !fg_fs {
             let at_right_edge =
                 cursor.x >= (mon_x + mon_w - 8) && cursor.y >= mon_y && cursor.y <= (mon_y + mon_h);
+
+            let right_edge_armed = if at_right_edge {
+                if MH_LAST_RIGHT_EDGE_HOVER.load(Ordering::Relaxed) != 0 {
+                    true
+                } else {
+                    let entered = MH_RIGHT_EDGE_ENTER_MS.load(Ordering::Relaxed);
+                    if entered == 0 {
+                        MH_RIGHT_EDGE_ENTER_MS.store(now, Ordering::Relaxed);
+                        false
+                    } else {
+                        now - entered >= OVERLAY_EDGE_DWELL_MS
+                    }
+                }
+            } else {
+                MH_RIGHT_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
+                false
+            };
 
             // Keep the hover alive while the cursor rests on the 42x196 card
             // (matching the left volume card), so scrolling or dragging on the
@@ -3270,7 +3307,7 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
                             && cursor.y <= ny + nh
                     });
 
-            if at_right_edge || over_card {
+            if right_edge_armed || over_card {
                 MH_RIGHT_EXPIRY_MS.store(now + 500, Ordering::Relaxed);
             }
 
@@ -3278,14 +3315,15 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
             let prev = MH_LAST_RIGHT_EDGE_HOVER.load(Ordering::Relaxed);
             let new_val = if final_right_hover { 1 } else { 0 };
             if prev != new_val {
-                crate::overlay_window::emit_brightness_edge_hover(app_handle, final_right_hover);
                 MH_LAST_RIGHT_EDGE_HOVER.store(new_val, Ordering::Relaxed);
+                crate::overlay_window::emit_brightness_edge_hover(app_handle, final_right_hover);
             }
         } else {
+            MH_RIGHT_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
             let prev = MH_LAST_RIGHT_EDGE_HOVER.load(Ordering::Relaxed);
             if prev != 0 {
-                let _ = app_handle.emit("brightness-edge-hover", false);
                 MH_LAST_RIGHT_EDGE_HOVER.store(0, Ordering::Relaxed);
+                crate::overlay_window::emit_brightness_edge_hover(app_handle, false);
             }
         }
 
@@ -4658,12 +4696,23 @@ pub fn watch_webview_processes(app: &AppHandle) {
     }
 }
 
+static MH_LEFT_EDGE_ENTER_MS: AtomicI64 = AtomicI64::new(0);
+static MH_RIGHT_EDGE_ENTER_MS: AtomicI64 = AtomicI64::new(0);
+const OVERLAY_EDGE_DWELL_MS: i64 = 120;
+
+pub(crate) fn is_left_edge_hovered() -> bool {
+    MH_LAST_LEFT_EDGE_HOVER.load(Ordering::Relaxed) != 0
+}
+
+pub(crate) fn is_right_edge_hovered() -> bool {
+    MH_LAST_RIGHT_EDGE_HOVER.load(Ordering::Relaxed) != 0
+}
+
 static OVERLAY_SUSPENDED: AtomicBool = AtomicBool::new(false);
-static OVERLAY_SUSPEND_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Hides and suspends the full-screen overlay WebView2 when it is idle so its
-/// Chromium renderer releases working-set memory until the next HUD event, then
-/// destroys the window after 15s of continued inactivity to free the process.
+/// Chromium renderer releases its full-screen swapchain and trims working-set
+/// memory, while resuming in milliseconds without a cold-boot stutter.
 pub fn suspend_overlay_webview(app: &AppHandle) {
     if ONBOARDING_ACTIVE.load(Ordering::Relaxed)
         || crate::state::OVERLAY_IN_SPLASH.load(Ordering::Relaxed)
@@ -4674,7 +4723,6 @@ pub fn suspend_overlay_webview(app: &AppHandle) {
     let Some(ov_win) = app.get_webview_window("overlay") else {
         return;
     };
-    let gen = OVERLAY_SUSPEND_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     OVERLAY_SUSPENDED.store(true, Ordering::SeqCst);
     let _ = ov_win.hide();
     // Shrink the hidden window to 1x1 so Chromium/DWM release the full-screen
@@ -4698,27 +4746,11 @@ pub fn suspend_overlay_webview(app: &AppHandle) {
             }
         }
     });
-
-    // After 15s of staying suspended without any wake event, destroy the idle
-    // overlay window so its WebView2 renderer process exits completely.
-    let destroy_handle = app.clone();
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(15)).await;
-        if OVERLAY_SUSPENDED.load(Ordering::SeqCst)
-            && OVERLAY_SUSPEND_GEN.load(Ordering::SeqCst) == gen
-        {
-            let _ = tauri::async_runtime::spawn_blocking(move || {
-                let _ = crate::overlay_window::destroy_idle_overlay_sync(&destroy_handle);
-            })
-            .await;
-        }
-    });
 }
 
 /// Resumes the overlay WebView2 if it was suspended so it can process incoming
 /// HUD, edge-hover, settings, or update events immediately.
 pub fn wake_overlay_webview(app: &AppHandle) {
-    OVERLAY_SUSPEND_GEN.fetch_add(1, Ordering::SeqCst);
     if !OVERLAY_SUSPENDED.swap(false, Ordering::SeqCst) {
         return;
     }

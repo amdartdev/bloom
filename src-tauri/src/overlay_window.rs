@@ -37,7 +37,22 @@ pub enum PendingOverlayEvent {
 /// recreated. Called once by `Overlay.tsx` right after mounting its listeners.
 #[tauri::command]
 pub fn take_pending_overlay_event() -> Option<PendingOverlayEvent> {
-    PENDING_EVENT.lock().ok().and_then(|mut slot| slot.take())
+    let event = PENDING_EVENT.lock().ok().and_then(|mut slot| slot.take())?;
+    // Drop stale edge-hover wakes if the cursor already left the edge while the
+    // overlay was recreating; otherwise the overlay would open with no hide timer.
+    match event {
+        PendingOverlayEvent::VolumeEdgeHover { hovered: true }
+            if !crate::services::is_left_edge_hovered() =>
+        {
+            None
+        }
+        PendingOverlayEvent::BrightnessEdgeHover { hovered: true }
+            if !crate::services::is_right_edge_hovered() =>
+        {
+            None
+        }
+        other => Some(other),
+    }
 }
 
 /// Ensures the overlay window exists when an overlay-targeted event arrives.
@@ -160,6 +175,10 @@ pub fn emit_brightness_change(app: &AppHandle, brightness: u32) {
 pub fn emit_volume_edge_hover(app: &AppHandle, hovered: bool) {
     if hovered {
         wake_for_event(app, PendingOverlayEvent::VolumeEdgeHover { hovered: true });
+    } else if let Ok(mut slot) = PENDING_EVENT.lock() {
+        if matches!(*slot, Some(PendingOverlayEvent::VolumeEdgeHover { .. })) {
+            *slot = None;
+        }
     }
     let _ = app.emit("volume-edge-hover", hovered);
 }
@@ -170,6 +189,10 @@ pub fn emit_brightness_edge_hover(app: &AppHandle, hovered: bool) {
             app,
             PendingOverlayEvent::BrightnessEdgeHover { hovered: true },
         );
+    } else if let Ok(mut slot) = PENDING_EVENT.lock() {
+        if matches!(*slot, Some(PendingOverlayEvent::BrightnessEdgeHover { .. })) {
+            *slot = None;
+        }
     }
     let _ = app.emit("brightness-edge-hover", hovered);
 }
