@@ -153,7 +153,10 @@
 			"brightness": "Brightness HUD",
 			"brightnessDesc": "Bloom brightness overlay",
 			"brightnessEdge": "Show on Edge Hover",
-			"brightnessEdgeDesc": "Slide in from right edge"
+			"brightnessEdgeDesc": "Slide in from right edge",
+			"edgeDelay": "Edge Hover Delay",
+			"edgeDelayInstant": "Reveal instantly on side-edge contact",
+			"edgeDelayDelayed": "Rest on the side edge for {{ms}}ms to reveal"
 		},
 		"about": {
 			"version": "Version {{version}}",

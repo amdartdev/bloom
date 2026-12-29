@@ -116,6 +116,7 @@ Edit `settings.json` with any text editor while Bloom is running. Changes are ap
 | `bloom-volume-edge-enabled`        | `"true"` / `"false"` | `"true"` | Trigger volume HUD by hovering the left screen edge.                     |
 | `bloom-brightness-overlay-enabled` | `"true"` / `"false"` | `"true"` | Show Bloom brightness HUD when brightness changes.                       |
 | `bloom-brightness-edge-enabled`    | `"true"` / `"false"` | `"true"` | Trigger brightness HUD by hovering the right screen edge.                |
+| `bloom-overlay-edge-delay`         | milliseconds `"0"`–`"2000"` | `"150"` | How long the cursor must rest against the left or right screen edge before the volume or brightness overlay appears. `"0"` reveals instantly. |
 
 ### Appearance
 

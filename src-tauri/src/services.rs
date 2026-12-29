@@ -3189,6 +3189,8 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
             cursor.x >= rx && cursor.x <= rx + rw && cursor.y >= ry && cursor.y <= ry + rh
         });
 
+        let overlay_dwell_ms = overlay_edge_dwell_ms(app_handle);
+
         // --- Left Edge (Volume) ---
         if !fg_fs {
             let at_left_edge =
@@ -3197,7 +3199,7 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
             // Require a brief dwell on the edge before opening so grazing the
             // screen border does not randomly pop up the volume overlay.
             let left_edge_armed = if at_left_edge {
-                if MH_LAST_LEFT_EDGE_HOVER.load(Ordering::Relaxed) != 0 {
+                if overlay_dwell_ms == 0 || MH_LAST_LEFT_EDGE_HOVER.load(Ordering::Relaxed) != 0 {
                     true
                 } else {
                     let entered = MH_LEFT_EDGE_ENTER_MS.load(Ordering::Relaxed);
@@ -3205,7 +3207,7 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
                         MH_LEFT_EDGE_ENTER_MS.store(now, Ordering::Relaxed);
                         false
                     } else {
-                        now - entered >= OVERLAY_EDGE_DWELL_MS
+                        now - entered >= overlay_dwell_ms
                     }
                 }
             } else {
@@ -3266,7 +3268,7 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
                 cursor.x >= (mon_x + mon_w - 8) && cursor.y >= mon_y && cursor.y <= (mon_y + mon_h);
 
             let right_edge_armed = if at_right_edge {
-                if MH_LAST_RIGHT_EDGE_HOVER.load(Ordering::Relaxed) != 0 {
+                if overlay_dwell_ms == 0 || MH_LAST_RIGHT_EDGE_HOVER.load(Ordering::Relaxed) != 0 {
                     true
                 } else {
                     let entered = MH_RIGHT_EDGE_ENTER_MS.load(Ordering::Relaxed);
@@ -3274,7 +3276,7 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
                         MH_RIGHT_EDGE_ENTER_MS.store(now, Ordering::Relaxed);
                         false
                     } else {
-                        now - entered >= OVERLAY_EDGE_DWELL_MS
+                        now - entered >= overlay_dwell_ms
                     }
                 }
             } else {
@@ -4698,7 +4700,16 @@ pub fn watch_webview_processes(app: &AppHandle) {
 
 static MH_LEFT_EDGE_ENTER_MS: AtomicI64 = AtomicI64::new(0);
 static MH_RIGHT_EDGE_ENTER_MS: AtomicI64 = AtomicI64::new(0);
-const OVERLAY_EDGE_DWELL_MS: i64 = 120;
+const OVERLAY_EDGE_DWELL_MS: i64 = 150;
+
+/// Side-edge hover-intent delay in milliseconds for volume/brightness overlays.
+/// `0` reveals immediately on edge contact.
+fn overlay_edge_dwell_ms(app_handle: &AppHandle) -> i64 {
+    crate::utils::get_setting_str(app_handle, "bloom-overlay-edge-delay")
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(OVERLAY_EDGE_DWELL_MS)
+        .clamp(0, 2000)
+}
 
 pub(crate) fn is_left_edge_hovered() -> bool {
     MH_LAST_LEFT_EDGE_HOVER.load(Ordering::Relaxed) != 0

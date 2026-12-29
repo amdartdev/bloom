@@ -1,4 +1,4 @@
-import { Volume2, Sun, ArrowLeftToLine, ArrowRightToLine } from "lucide-react";
+import { Volume2, Sun, ArrowLeftToLine, ArrowRightToLine, Timer } from "lucide-react";
 import { SettingRow } from "./SettingRow";
 import { t, useTranslation } from "../i18n";
 
@@ -11,6 +11,8 @@ interface OverlaysTabProps {
 	toggleBrightnessOverlay: () => void;
 	brightnessEdgeEnabled: boolean;
 	toggleBrightnessEdge: () => void;
+	overlayEdgeDelay: number;
+	handleOverlayEdgeDelayChange: (val: number) => void;
 }
 
 export function OverlaysTab({
@@ -21,9 +23,14 @@ export function OverlaysTab({
 	brightnessOverlayEnabled,
 	toggleBrightnessOverlay,
 	brightnessEdgeEnabled,
-	toggleBrightnessEdge
+	toggleBrightnessEdge,
+	overlayEdgeDelay,
+	handleOverlayEdgeDelayChange
 }: OverlaysTabProps) {
 	useTranslation();
+	const anyEdgeHoverEnabled =
+		(volumeOverlayEnabled && volumeEdgeEnabled) ||
+		(brightnessOverlayEnabled && brightnessEdgeEnabled);
 
 	return (
 		<>
@@ -77,7 +84,7 @@ export function OverlaysTab({
 						icon={ArrowRightToLine}
 						label={t("settings.overlays.brightnessEdge")}
 						desc={t("settings.overlays.brightnessEdgeDesc")}
-						divider={false}
+						divider={anyEdgeHoverEnabled}
 					>
 						<label className="toggle-switch">
 							<input
@@ -87,6 +94,29 @@ export function OverlaysTab({
 							/>
 							<span className="slider"></span>
 						</label>
+					</SettingRow>
+				)}
+
+				{anyEdgeHoverEnabled && (
+					<SettingRow
+						icon={Timer}
+						label={t("settings.overlays.edgeDelay")}
+						desc={
+							overlayEdgeDelay === 0
+								? t("settings.overlays.edgeDelayInstant")
+								: t("settings.overlays.edgeDelayDelayed", { ms: overlayEdgeDelay })
+						}
+						divider={false}
+					>
+						<input
+							type="range"
+							min="0"
+							max="800"
+							step="50"
+							value={overlayEdgeDelay}
+							onChange={(e) => handleOverlayEdgeDelayChange(parseInt(e.target.value))}
+							className="settings-slider"
+						/>
 					</SettingRow>
 				)}
 			</div>

@@ -365,6 +365,8 @@ function SettingsApp() {
 							toggleBrightnessOverlay={settings.toggleBrightnessOverlay}
 							brightnessEdgeEnabled={settings.brightnessEdgeEnabled}
 							toggleBrightnessEdge={settings.toggleBrightnessEdge}
+							overlayEdgeDelay={settings.overlayEdgeDelay}
+							handleOverlayEdgeDelayChange={settings.handleOverlayEdgeDelayChange}
 						/>
 					)}
 					{activeTab === "about" && (

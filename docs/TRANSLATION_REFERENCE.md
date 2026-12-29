@@ -201,6 +201,9 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.overlays.brightnessDesc` | Bloom brightness overlay |
 | `settings.overlays.brightnessEdge` | Show on Edge Hover |
 | `settings.overlays.brightnessEdgeDesc` | Slide in from right edge |
+| `settings.overlays.edgeDelay` | Edge Hover Delay |
+| `settings.overlays.edgeDelayInstant` | Reveal instantly on side-edge contact |
+| `settings.overlays.edgeDelayDelayed` | Rest on the side edge for {{ms}}ms to reveal |
 
 ## Settings → About
 

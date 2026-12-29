@@ -182,6 +182,10 @@ export function useSettings() {
 		const val = localStorage.getItem("bloom-notch-edge-delay");
 		return val !== null ? parseInt(val) : 200;
 	});
+	const [overlayEdgeDelay, setOverlayEdgeDelay] = useState(() => {
+		const val = localStorage.getItem("bloom-overlay-edge-delay");
+		return val !== null ? parseInt(val) : 150;
+	});
 	const [lowBatteryThreshold, setLowBatteryThreshold] = useState(20);
 	const [updateStatus, setUpdateStatus] = useState<
 		"idle" | "checking" | "available" | "uptodate" | "error" | "downloading" | "installing"
@@ -295,6 +299,7 @@ export function useSettings() {
 			apply(getVal("bloom-notch-edge-delay"), setNotchEdgeDelay, parseInt);
 			apply(getVal("bloom-dock-mode"), setDockMode, (v) => (v === "auto-hide" ? "smart" : v));
 			apply(getVal("bloom-dock-edge-delay"), setDockEdgeDelay, parseInt);
+			apply(getVal("bloom-overlay-edge-delay"), setOverlayEdgeDelay, parseInt);
 
 			const savedCity = getVal("bloom-weather-city");
 			if (savedCity) setCityName(savedCity);
@@ -424,6 +429,7 @@ export function useSettings() {
 		"bloom-dock-edge-delay": setDockEdgeDelay,
 		"bloom-notch-mode": setNotchMode,
 		"bloom-notch-edge-delay": setNotchEdgeDelay,
+		"bloom-overlay-edge-delay": setOverlayEdgeDelay,
 		"bloom-dock-enabled": setDockEnabled,
 		"bloom-dock-icon-only": setDockIconOnly,
 		"bloom-dock-separator-enabled": setDockSeparatorEnabled,
@@ -909,6 +915,11 @@ export function useSettings() {
 		saveSetting("bloom-notch-edge-delay", val.toString());
 	};
 
+	const handleOverlayEdgeDelayChange = (val: number) => {
+		setOverlayEdgeDelay(val);
+		saveSetting("bloom-overlay-edge-delay", val.toString());
+	};
+
 	const handleThresholdChange = (val: number) => {
 		setLowBatteryThreshold(val);
 		saveSetting("bloom-low-battery-threshold", val.toString());
@@ -1215,6 +1226,8 @@ export function useSettings() {
 		toggleBrightnessOverlay,
 		brightnessEdgeEnabled,
 		toggleBrightnessEdge,
+		overlayEdgeDelay,
+		handleOverlayEdgeDelayChange,
 
 		// Updates
 		updateStatus,
